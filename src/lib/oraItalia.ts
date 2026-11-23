@@ -106,3 +106,44 @@ export function giornoMeseItalia(valore: string | Date | null | undefined): stri
     month: '2-digit'
   }).format(data);
 }
+
+/** Offset di Roma (in minuti) in un dato istante: +60 d'inverno, +120 d'estate. */
+function offsetRomaMinuti(istanteMs: number): number {
+  const nome = new Intl.DateTimeFormat('en-US', {
+    timeZone: TZ,
+    timeZoneName: 'shortOffset'
+  })
+    .formatToParts(new Date(istanteMs))
+    .find((p) => p.type === 'timeZoneName')?.value || 'GMT+1'; // es. "GMT+1", "GMT+2"
+
+  const m = nome.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
+  if (!m) return 60;
+  const segno = m[1] === '-' ? -1 : 1;
+  return segno * (Number(m[2] || 0) * 60 + Number(m[3] || 0));
+}
+
+/**
+ * Istante UTC di un orario ITALIANO scritto come data + ora.
+ *
+ * Serve per le sedute d'esame, che salvano `data` ('2026-11-25') e `ora_inizio`
+ * ('08:30') come ora del muro: `new Date('2026-11-25T08:30')` sul server (UTC)
+ * sbaglierebbe di una o due ore. Qui si converte tenendo conto dell'ora legale.
+ */
+export function istanteOraItaliana(
+  dataISO: string | null | undefined,
+  ora: string | null | undefined
+): number | null {
+  if (!dataISO) return null;
+  const [anno, mese, giorno] = dataISO.slice(0, 10).split('-').map(Number);
+  const [hh, mm] = String(ora || '00:00').slice(0, 5).split(':').map(Number);
+  if ([anno, mese, giorno, hh, mm].some((n) => Number.isNaN(n))) return null;
+
+  const comeSeFosseUTC = Date.UTC(anno, mese - 1, giorno, hh, mm);
+  // prima stima, poi correzione con l'offset reale di quell'istante
+  const primaStima = comeSeFosseUTC - offsetRomaMinuti(comeSeFosseUTC) * 60000;
+  return comeSeFosseUtC(primaStima);
+
+  function comeSeFosseUtC(stima: number): number {
+    return comeSeFosseUTC - offsetRomaMinuti(stima) * 60000;
+  }
+}

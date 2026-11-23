@@ -12,6 +12,59 @@ import {
   programmaPromemoriaImpegno
 } from './notifications';
 import { notificaCambioCalendario } from '@/lib/pushHelper';
+import { istanteOraItaliana } from '@/lib/oraItalia';
+
+/** Client Supabase lato server (quello che usano le azioni). */
+type ClientServer = Awaited<ReturnType<typeof createClient>>;
+
+/**
+ * L'istruttore è impegnato in una SEDUTA D'ESAME in questa fascia oraria?
+ *
+ * REGOLA: la seduta occupa spazio SOLO se ha almeno un istruttore assegnato
+ * (`istruttori_ids` non vuoto). Senza istruttore è "virtuale": resta in memoria e
+ * visibile in calendario, ma NON blocca le guide.
+ *
+ * Restituisce il nome della seduta che occupa la fascia, oppure null.
+ */
+async function istruttoreInSedutaEsame(
+  supabase: ClientServer,
+  istruttoreId: string | null | undefined,
+  startISO: string,
+  endISO: string,
+  dataSolo: string
+): Promise<string | null> {
+  if (!istruttoreId) return null;
+
+  const { data: sedute, error } = await supabase
+    .from('sessioni_esame')
+    .select('id, nome, data, ora_inizio, durata, istruttori_ids')
+    .eq('data', dataSolo)
+    .contains('istruttori_ids', [istruttoreId]);
+
+  if (error || !sedute || sedute.length === 0) return null;
+
+  const inizio = new Date(startISO).getTime();
+  const fine = new Date(endISO).getTime();
+
+  for (const s of sedute as {
+    id: string;
+    nome: string | null;
+    data: string;
+    ora_inizio: string | null;
+    durata: number | null;
+  }[]) {
+    // `ora_inizio` è ora italiana: senza conversione il controllo sballerebbe di 1-2 ore
+    const sedutaInizio = istanteOraItaliana(s.data, s.ora_inizio);
+    if (sedutaInizio === null) continue;
+    const sedutaFine = sedutaInizio + (Number(s.durata) || 180) * 60000;
+
+    if (sedutaInizio < fine && sedutaFine > inizio) {
+      return s.nome || 'Seduta d\'esame';
+    }
+  }
+
+  return null;
+}
 
 // Initialized lazily inside the action
 
@@ -110,6 +163,18 @@ export async function createAppointmentAction(payload: {
 
   if (instructorBusy && instructorBusy.length > 0) {
     return { success: false, error: "Istruttore già impegnato in questa fascia oraria." };
+  }
+
+  // 1-bis. SEDUTA D'ESAME: occupa l'istruttore solo se ne ha uno assegnato
+  const sedutaInCorso = await istruttoreInSedutaEsame(
+    supabase,
+    payload.istruttore_id,
+    startISO,
+    endISO,
+    dateOnly
+  );
+  if (sedutaInCorso) {
+    return { success: false, error: `Istruttore impegnato nella seduta d'esame "${sedutaInCorso}".` };
   }
 
   // 2. Client Check (skip for Impegni: they share the UFFICIO client ID)
@@ -378,6 +443,18 @@ export async function updateAppointmentAction(id: string, payload: any) {
 
   if (instructorBusy && instructorBusy.length > 0) {
     return { success: false, error: "Istruttore già impegnato in questa fascia oraria." };
+  }
+
+  // 1-bis. SEDUTA D'ESAME: occupa l'istruttore solo se ne ha uno assegnato
+  const sedutaInCorso = await istruttoreInSedutaEsame(
+    supabase,
+    payload.istruttore_id,
+    startISO,
+    endISO,
+    dateOnly
+  );
+  if (sedutaInCorso) {
+    return { success: false, error: `Istruttore impegnato nella seduta d'esame "${sedutaInCorso}".` };
   }
 
   // 2. Client Check (skip for Impegni: they share the UFFICIO client ID)
