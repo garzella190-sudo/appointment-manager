@@ -142,17 +142,43 @@ type SedutaEsameCalendario = {
 };
 
 /**
- * BOLLA ESAME: come appare una seduta d'esame nel calendario.
+ * SFONDO ESAME nella griglia.
  *
- * Due stati, come richiesto:
- *  - con un istruttore assegnato  → bolla PIENA, occupa lo spazio (l'istruttore
- *    risulta impegnato e non si possono mettere guide in quella fascia);
- *  - senza istruttore            → bolla VIRTUALE (tratteggiata): la seduta resta in
- *    memoria e visibile, ma lo spazio resta libero e prenotabile.
- *
- * Cliccandola si aprono gli allievi; non crea e non modifica nessun appuntamento.
+ * Non è cliccabile: colora la fascia della seduta e sta SOTTO gli appuntamenti
+ * (che restano sopra e prenotabili). Il punto cliccabile per aprire la seduta è il
+ * badge "🎓 Esame" nell'intestazione del giorno.
  */
-function BollaEsame({
+function SfondoEsame({ seduta }: { seduta: SedutaEsameCalendario }) {
+  const ora = String(seduta.ora_inizio || '08:30').slice(0, 5);
+  const occupaSpazio = (seduta.istruttori_ids || []).length > 0;
+
+  return (
+    <div
+      aria-hidden="true"
+      title={`Esame ${ora} — ${seduta.nome || 'seduta'}${occupaSpazio ? '' : ' (virtuale)'}`}
+      className={cn(
+        'pointer-events-none absolute inset-0 z-0 rounded-lg overflow-hidden flex items-start gap-1 px-1.5 py-0.5',
+        occupaSpazio
+          ? 'bg-violet-500/15 dark:bg-violet-400/15 border border-violet-400/40 dark:border-violet-500/40'
+          : 'bg-violet-400/10 dark:bg-violet-300/10 border border-dashed border-violet-400/50 dark:border-violet-500/50'
+      )}
+    >
+      <GraduationCap size={10} strokeWidth={3} className="mt-0.5 shrink-0 text-violet-600/70 dark:text-violet-300/70" />
+      <span className="text-[9px] font-black uppercase tracking-wider truncate text-violet-700/70 dark:text-violet-300/70">
+        {ora} {seduta.nome || 'esame'}{occupaSpazio ? '' : ' · virtuale'}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * BADGE "🎓 ESAME" NELL'INTESTAZIONE DEL GIORNO — è il punto cliccabile.
+ *
+ * - click (o tocco) → apre la seduta con gli allievi;
+ * - mouse fermo / pressione prolungata → anteprima con esaminatore e candidati.
+ * Visibile a tutti i ruoli.
+ */
+function BadgeEsame({
   seduta,
   onApri,
   onAnteprima,
@@ -163,13 +189,6 @@ function BollaEsame({
   onAnteprima: (seduta: SedutaEsameCalendario, rect: DOMRect) => void;
   onChiudiAnteprima: () => void;
 }) {
-  const ora = String(seduta.ora_inizio || '08:30').slice(0, 5);
-  const occupaSpazio = (seduta.istruttori_ids || []).length > 0;
-
-  /**
-   * Anteprima rapida: mouse fermo ~0,6s su PC, pressione prolungata su mobile.
-   * Su mobile il click che chiude la pressione NON deve aprire anche la scheda.
-   */
   const anteprima = useHoverApriScheda(
     (el) => onAnteprima(seduta, el.getBoundingClientRect()),
     { ritardo: 600, onChiudi: onChiudiAnteprima }
@@ -180,38 +199,16 @@ function BollaEsame({
       type="button"
       {...anteprima}
       onClick={(e) => {
-        if (anteprima.consumaClick()) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
         e.preventDefault();
         e.stopPropagation();
+        if (anteprima.consumaClick()) return; // fine di una pressione prolungata
         onChiudiAnteprima();
         onApri();
       }}
-      title={
-        occupaSpazio
-          ? `Esame: ${seduta.nome || 'seduta'} — ${seduta.esaminatore || 'esaminatore da assegnare'} (istruttore impegnato)`
-          : `Esame: ${seduta.nome || 'seduta'} — senza istruttore: spazio libero`
-      }
-      className={cn(
-        // Chip COMPATTO: una sola riga, così lo slot resta cliccabile per prenotare.
-        // `order-last`: la guida inserita a mano resta SOPRA la bolla nella cella.
-        'order-last w-full text-left rounded-lg px-1.5 py-1 shadow-sm active:scale-[0.98] transition-all overflow-hidden',
-        occupaSpazio
-          ? 'border border-violet-300/70 dark:border-violet-700/60 bg-gradient-to-br from-violet-500 to-fuchsia-600 text-white shadow-violet-500/25'
-          : 'border-2 border-dashed border-violet-400/70 dark:border-violet-600/70 bg-violet-50/70 dark:bg-violet-950/30 text-violet-700 dark:text-violet-300'
-      )}
+      title={`Apri la seduta: ${seduta.nome || 'esame'} — ${seduta.esaminatore || 'esaminatore da assegnare'}`}
+      className="mt-0.5 mx-auto w-fit px-1.5 py-0.5 bg-amber-400 dark:bg-amber-500 text-white rounded text-[8px] font-black uppercase tracking-wider leading-none flex items-center gap-0.5 shadow-sm shadow-amber-400/30 active:scale-95 transition-transform"
     >
-      <div className="flex items-center gap-1 min-w-0">
-        <GraduationCap size={10} strokeWidth={3} className="shrink-0" />
-        <span className="text-[9px] font-black uppercase tracking-wider shrink-0">{ora}</span>
-        <span className="text-[10px] font-black truncate">{seduta.nome || 'Esame'}</span>
-        {!occupaSpazio && (
-          <span className="text-[8px] font-bold uppercase opacity-70 shrink-0">virtuale</span>
-        )}
-      </div>
+      🎓 Esame
     </button>
   );
 }
@@ -1487,7 +1484,7 @@ export default function CalendarPage() {
                       const isHoliday = isItalianHoliday(day) || isWeekend(day);
                       const isToday = isSameDay(day, new Date());
                       // anche nella vista a colonne il giorno con una seduta è segnalato
-                      const giornoConEsame = seduteEsame.some(
+                      const giornoConEsame = seduteEsame.find(
                         (s) => s.data === format(day, 'yyyy-MM-dd')
                       );
                       return (
@@ -1505,9 +1502,12 @@ export default function CalendarPage() {
                             {format(day, 'EEE d MMM', { locale: it })}
                           </span>
                           {giornoConEsame && (
-                            <div className="mt-0.5 mx-auto w-fit px-1.5 py-0.5 bg-amber-400 dark:bg-amber-500 text-white rounded text-[8px] font-black uppercase tracking-wider leading-none shadow-sm shadow-amber-400/30">
-                              🎓 Esame
-                            </div>
+                            <BadgeEsame
+                              seduta={giornoConEsame}
+                              onApri={() => setSessioneAperta(giornoConEsame.id)}
+                              onAnteprima={(seduta, rect) => setAnteprimaSeduta({ seduta, rect })}
+                              onChiudiAnteprima={() => setAnteprimaSeduta(null)}
+                            />
                           )}
                         </div>
                       );
@@ -1524,14 +1524,13 @@ export default function CalendarPage() {
                   const isToday = isSameDay(day, new Date());
                   const dayStr = format(day, 'yyyy-MM-dd');
                   /**
-                   * Segnale "🎓 Esame" nell'intestazione del giorno: si vede da parte
-                   * di TUTTI (non dipende dal ruolo) e resta valido anche adesso che
-                   * le sedute non creano più appuntamenti. Si guarda prima la tabella
-                   * `sessioni_esame`, poi — per compatibilità — i vecchi impegni
-                   * "Esame di guida" rimasti a database.
+                   * Segnale "🎓 Esame" nell'intestazione del giorno: CLICCABILE per
+                   * aprire la seduta, visibile a tutti i ruoli. Si guarda la tabella
+                   * `sessioni_esame`; se non c'è, si ripiega sui vecchi impegni
+                   * "Esame di guida" rimasti a database (compatibilità).
                    */
-                  const hasEsame =
-                    seduteEsame.some((s) => s.data === dayStr) ||
+                  const sedutaDelGiorno = seduteEsame.find((s) => s.data === dayStr);
+                  const hasEsame = Boolean(sedutaDelGiorno) ||
                     appointments.some(a =>
                       a.appointment_date === dayStr &&
                       a.is_impegno &&
@@ -1559,9 +1558,12 @@ export default function CalendarPage() {
                         {format(day, 'd')}
                       </span>
                       {hasEsame && (
-                        <div className="mt-0.5 mx-auto w-fit px-1.5 py-0.5 bg-amber-400 dark:bg-amber-500 text-white rounded text-[8px] font-black uppercase tracking-wider leading-none flex items-center gap-0.5 shadow-sm shadow-amber-400/30">
-                          🎓 Esame
-                        </div>
+                        <BadgeEsame
+                          seduta={sedutaDelGiorno!}
+                          onApri={() => setSessioneAperta(sedutaDelGiorno!.id)}
+                          onAnteprima={(seduta, rect) => setAnteprimaSeduta({ seduta, rect })}
+                          onChiudiAnteprima={() => setAnteprimaSeduta(null)}
+                        />
                       )}
                     </div>
                   );
@@ -1753,12 +1755,12 @@ export default function CalendarPage() {
                               }}
                             >
                               {seduteInCella.map((s) => (
-                                <BollaEsame key={s.id} seduta={s} onApri={() => setSessioneAperta(s.id)} onAnteprima={(seduta, rect) => setAnteprimaSeduta({ seduta, rect })} onChiudiAnteprima={() => setAnteprimaSeduta(null)} />
+                                <SfondoEsame key={s.id} seduta={s} />
                               ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
                                 return (
-                                  <div key={time} className="w-full flex flex-row gap-1">
+                                  <div key={time} className="relative z-10 w-full flex flex-row gap-1">
                                     {group.map((apt, idx) => {
                                       const activeAppointments = cellAppointments.filter(a => a.stato !== 'annullato');
                                       const hasConflict = apt.stato !== 'annullato' && activeAppointments.some(other => 
@@ -1890,12 +1892,12 @@ export default function CalendarPage() {
                               }}
                             >
                               {seduteInCella.map((s) => (
-                                <BollaEsame key={s.id} seduta={s} onApri={() => setSessioneAperta(s.id)} onAnteprima={(seduta, rect) => setAnteprimaSeduta({ seduta, rect })} onChiudiAnteprima={() => setAnteprimaSeduta(null)} />
+                                <SfondoEsame key={s.id} seduta={s} />
                               ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
                                 return (
-                                  <div key={time} className="w-full flex flex-row gap-1">
+                                  <div key={time} className="relative z-10 w-full flex flex-row gap-1">
                                     {group.map((apt, idx) => {
                                       const activeAppointments = cellAppointments.filter(a => a.stato !== 'annullato');
                                       const hasConflict = apt.stato !== 'annullato' && activeAppointments.some(other => 
