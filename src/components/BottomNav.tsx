@@ -110,7 +110,8 @@ const BottomNav = () => {
 
   const navRight = [
     { name: 'Clienti',  href: '/clienti',  icon: UserCircle },
-    // { name: 'Esami',     href: '/esami',    icon: GraduationCap },
+    // Sezione esami: riattivata (era commentata) per AdminDev e admin.
+    { name: 'Esami',     href: '/esami',    icon: GraduationCap },
     { name: 'Gestione', href: '/gestione', icon: Wrench },
   ];
 

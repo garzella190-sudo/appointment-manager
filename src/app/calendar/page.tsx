@@ -22,6 +22,7 @@ import {
   Minimize2,
   SlidersHorizontal,
   TriangleAlert,
+  GraduationCap,
   X
 } from 'lucide-react';
 import { Modal } from '@/components/Modal';
@@ -121,6 +122,55 @@ let datePickerCloseTime = 0;
 
 import { useAuth } from '@/hooks/useAuth';
 
+/**
+ * SEDUTA D'ESAME mostrata nel calendario come "bolla".
+ * È un dato che vive nella tabella `sessioni_esame`: non c'è nessun appuntamento
+ * dietro, quindi non viene creato nessun impegno.
+ */
+type SedutaEsameCalendario = {
+  id: string;
+  nome: string | null;
+  data: string;
+  ora_inizio: string | null;
+  esaminatore: string | null;
+  n_candidati: number | null;
+  istruttori_ids: string[] | null;
+  candidati: number;
+};
+
+/**
+ * BOLLA ESAME: come appare una seduta d'esame nel calendario.
+ * Volutamente diversa da una card di guida: viola, con l'icona del tocco di laurea,
+ * nome della seduta, esaminatore e allievi prenotati. Cliccandola si apre la lista
+ * degli allievi; non crea nessun impegno.
+ */
+function BollaEsame({ seduta, onApri }: { seduta: SedutaEsameCalendario; onApri: () => void }) {
+  const ora = String(seduta.ora_inizio || '08:30').slice(0, 5);
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onApri();
+      }}
+      title={`Esame: ${seduta.nome || 'seduta'} — ${seduta.esaminatore || 'esaminatore da assegnare'}`}
+      className="w-full text-left rounded-2xl border border-violet-300/70 dark:border-violet-700/60 bg-gradient-to-br from-violet-500 to-fuchsia-600 text-white px-2.5 py-2 shadow-md shadow-violet-500/25 active:scale-[0.98] transition-all overflow-hidden"
+    >
+      <div className="flex items-center gap-1.5">
+        <GraduationCap size={12} strokeWidth={3} className="shrink-0" />
+        <span className="text-[10px] font-black uppercase tracking-wider truncate">Esame · {ora}</span>
+      </div>
+      <p className="text-[11px] font-black leading-tight truncate">{seduta.nome || 'Seduta d\'esame'}</p>
+      <p className="text-[10px] font-bold text-white/85 truncate">
+        {seduta.esaminatore || 'Esaminatore da assegnare'} · {seduta.candidati}
+        {seduta.n_candidati ? `/${seduta.n_candidati}` : ''} allievi
+      </p>
+    </button>
+  );
+}
+
 export default function CalendarPage() {
   const { user, role, isSegreteria, isAdmin, istruttoreId, isIstruttore, loading: authLoading } = useAuth();
   const supabase = supabaseClient;
@@ -135,6 +185,13 @@ export default function CalendarPage() {
   const [overId, setOverId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
+  /**
+   * SEDUTE D'ESAME della settimana visibile: vengono mostrate come "bolle esame"
+   * dentro la griglia (non più come impegni "Esame di guida" creati per istruttore).
+   */
+  const [seduteEsame, setSeduteEsame] = useState<SedutaEsameCalendario[]>([]);
+  /** Id della seduta aperta nel modale di dettaglio (allievi prenotati). */
+  const [sessioneAperta, setSessioneAperta] = useState<string | null>(null);
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [viewDays, setViewDays] = useState<1 | 3 | 5 | 7>(7);
   
@@ -473,6 +530,43 @@ export default function CalendarPage() {
       if (dbError) throw dbError;
       setErroreCaricamento(null);
 
+      // ── SEDUTE D'ESAME DELLA SETTIMANA ─────────────────────────────────────
+      // Si leggono dalla tabella `sessioni_esame` (con il numero di allievi) e si
+      // mostrano come bolle: nessun impegno viene creato o richiesto.
+      try {
+        const { data: seduteData } = await supabase
+          .from('sessioni_esame')
+          .select('id, nome, data, ora_inizio, esaminatore, n_candidati, istruttori_ids, clienti(count)')
+          .gte('data', format(fetchStartDate, 'yyyy-MM-dd'))
+          .lt('data', format(fetchEndDate, 'yyyy-MM-dd'))
+          .order('data');
+
+        setSeduteEsame(
+          ((seduteData || []) as unknown as {
+            id: string;
+            nome: string | null;
+            data: string;
+            ora_inizio: string | null;
+            esaminatore: string | null;
+            n_candidati: number | null;
+            istruttori_ids: string[] | null;
+            clienti?: { count?: number }[];
+          }[]).map((s) => ({
+            id: s.id,
+            nome: s.nome,
+            data: s.data,
+            ora_inizio: s.ora_inizio,
+            esaminatore: s.esaminatore,
+            n_candidati: s.n_candidati,
+            istruttori_ids: s.istruttori_ids,
+            candidati: s.clienti?.[0]?.count ?? 0
+          }))
+        );
+      } catch {
+        // la sezione esami non deve mai impedire la vista del calendario
+        setSeduteEsame([]);
+      }
+
       /**
        * I PROMEMORIA vivono in colonne aggiunte da una migrazione a parte.
        * Vengono letti con una query separata e tollerante: se sul database le colonne
@@ -519,6 +613,10 @@ export default function CalendarPage() {
 
       const mappedAppointments = (dbData || [])
         .filter((row: any) => !(row.note && String(row.note).startsWith('ESITO ESAME:')))
+        // Gli impegni "Esame di guida" creati in passato per ogni istruttore non si
+        // mostrano più: al loro posto compare la BOLLA ESAME della seduta. I record
+        // restano a database, semplicemente non vengono disegnati due volte.
+        .filter((row: any) => !(row.sessione_esame_id && row.clienti?.nome === 'UFFICIO'))
         .map((row: any) => {
         const dateStr = row.data_solo || row.data.split('T')[0];
         const rowDate = new Date(row.data);
@@ -1539,6 +1637,13 @@ export default function CalendarPage() {
                         });
                         const sortedTimes = Object.keys(appointmentsByTime).sort();
 
+                        // Bolle esame: le sedute che iniziano in questa fascia oraria
+                        const seduteInCella = seduteEsame.filter((s) => {
+                          if (s.data !== dateStr) return false;
+                          const ora = String(s.ora_inizio || '08:30').slice(0, 5);
+                          return ora >= slotStartTime && ora < slotEndTime;
+                        });
+
                         return (
                           <DroppableCell key={cellId} id={cellId} className={cellBorderClass} zIndex={timeSlots.length - timeSlots.indexOf(slot)}>
                             <div 
@@ -1549,6 +1654,9 @@ export default function CalendarPage() {
                                 handleCellClick(dateStr, slot);
                               }}
                             >
+                              {seduteInCella.map((s) => (
+                                <BollaEsame key={s.id} seduta={s} onApri={() => setSessioneAperta(s.id)} />
+                              ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
                                 return (
@@ -1663,6 +1771,16 @@ export default function CalendarPage() {
                         });
                         const sortedTimes = Object.keys(appointmentsByTime).sort();
 
+                        // Bolle esame: una seduta non appartiene a un singolo istruttore,
+                        // quindi si mostra nella PRIMA colonna del giorno (istIdx === 0).
+                        const seduteInCella = istIdx === 0
+                          ? seduteEsame.filter((s) => {
+                              if (s.data !== dateStr) return false;
+                              const ora = String(s.ora_inizio || '08:30').slice(0, 5);
+                              return ora >= slotStartTime && ora < slotEndTime;
+                            })
+                          : [];
+
                         return (
                           <DroppableCell key={cellId} id={cellId} className={cellBorderClass} zIndex={timeSlots.length - timeSlots.indexOf(slot)}>
                             <div 
@@ -1673,6 +1791,9 @@ export default function CalendarPage() {
                                 handleCellClick(dateStr, slot, ist.id);
                               }}
                             >
+                              {seduteInCella.map((s) => (
+                                <BollaEsame key={s.id} seduta={s} onApri={() => setSessioneAperta(s.id)} />
+                              ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
                                 return (
@@ -1776,6 +1897,21 @@ export default function CalendarPage() {
         initialTime={newModalInitialData?.time}
         initialIstruttoreId={newModalInitialData?.istruttoreId}
       />
+
+      {/* Bolla esame cliccata: si aprono gli ALLIEVI della seduta.
+          Nessun appuntamento viene creato o modificato. */}
+      {sessioneAperta && (
+        <ExamSessionModal
+          isOpen={true}
+          onClose={() => setSessioneAperta(null)}
+          onSuccess={async () => {
+            router.refresh();
+            await new Promise(r => setTimeout(r, 300));
+            await fetchWeekAppointments();
+          }}
+          sessionId={sessioneAperta}
+        />
+      )}
 
       {selectedAppointment && (
         selectedAppointment.sessione_esame_id ? (

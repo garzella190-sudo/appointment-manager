@@ -13,7 +13,6 @@ import { useRouter } from 'next/navigation';
 import { ConfirmBubble } from '@/components/ConfirmBubble';
 import DatePicker from '@/components/DatePicker';
 import { toggleProntoEsameAction, deleteSessioneEsameAction } from '@/actions/clienti';
-import { createAppointmentAction } from '@/actions/appointments';
 import { deleteImpegniBySessionAction } from '@/actions/impegni';
 import { notificaSessioneEsameAction } from '@/actions/appointment_actions';
 import ExamSessionModal from '@/components/modals/ExamSessionModal';
@@ -24,7 +23,13 @@ export default function EsamiPage() {
   const { role, isAdmin, isSegreteria } = useAuth();
   const { showToast } = useToast();
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'pronti' | 'sedute' | 'archivio'>('pronti');
+  /**
+   * DUE PAGINE: "Esami programmati" e "Archivio esami".
+   * `mostraPronti` non è una terza pagina: è il pannello laterale che serve ad
+   * assegnare gli allievi pronti alla seduta (senza perdere quella funzione).
+   */
+  const [activeTab, setActiveTab] = useState<'sedute' | 'archivio'>('sedute');
+  const [mostraPronti, setMostraPronti] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pronti, setPronti] = useState<any[]>([]);
   const [notPronti, setNotPronti] = useState<any[]>([]);
@@ -148,37 +153,11 @@ export default function EsamiPage() {
         }
       }
       
-      // LOGICA AUTOMAZIONE IMPEGNI (Solo Nuova Seduta o if needed)
-      // Se è una nuova seduta, creiamo gli impegni per gli istruttori selezionati
-      if (!selectedSeduta && formData.istruttori_ids.length > 0) {
-        // Troviamo l'ID della seduta appena creata (serve una query se insert non ritorna l'oggetto, ma qui possiamo recuperarlo dal fetch o farlo tornare)
-        const { data: newSession } = await supabase
-          .from('sessioni_esame')
-          .select('id')
-          .eq('data', formData.data)
-          .eq('nome', formData.nome)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .single();
-
-        if (newSession) {
-          for (const instrId of formData.istruttori_ids) {
-              const istr = istruttori.find(i => i.id === instrId);
-              await createAppointmentAction({
-                istruttore_id: instrId,
-                is_impegno: true,
-                nome_impegno: 'Esame di guida',
-                data: new Date(`${formData.data}T${formData.ora_inizio}`).toISOString(),
-                durata: formData.durata_blocco, // Use user selected duration
-                stato: 'programmato',
-                veicolo_id: istr?.veicolo_id || null,
-                importo: null,
-                note: '',
-                sessione_esame_id: newSession.id
-            });
-          }
-        }
-      }
+      // LOGICA AUTOMAZIONE IMPEGNI: RIMOSSA.
+      // Prima, creando una seduta, veniva creato un impegno "Esame di guida" per ogni
+      // istruttore: era il "meta appuntamento" che sporcava il calendario. Adesso la
+      // seduta vive in `sessioni_esame` e in calendario compare come BOLLA ESAME
+      // (vedi src/app/calendar/page.tsx): nessun appuntamento viene creato.
 
       setIsModalOpen(false);
       setSelectedSeduta(null);
@@ -342,36 +321,21 @@ export default function EsamiPage() {
 
       {/* Tabs con badge */}
       <div className="px-4 md:px-8 pb-3 flex-shrink-0">
-        <div className="max-w-5xl mx-auto flex bg-white/50 dark:bg-zinc-900/50 p-1.5 rounded-[22px] border border-zinc-200/50 dark:border-zinc-800/50 shadow-sm">
+        <div className="max-w-5xl mx-auto flex gap-1.5 bg-white/50 dark:bg-zinc-900/50 p-1.5 rounded-[22px] border border-zinc-200/50 dark:border-zinc-800/50 shadow-sm">
+          {/* DUE PAGINE: Esami programmati | Archivio esami */}
           <button 
-            onClick={() => setActiveTab('pronti')}
+            onClick={() => { setActiveTab('sedute'); setMostraPronti(false); }}
             className={cn(
               "flex-1 flex items-center justify-center gap-2 py-2.5 rounded-[18px] text-[10px] font-black uppercase tracking-widest transition-all",
-              activeTab === 'pronti' ? "bg-white dark:bg-zinc-800 text-sky-600 shadow-sm" : "text-zinc-400"
-            )}
-          >
-            <Users size={14} />
-            Pronti
-            {prontiFiltrati.length > 0 && (
-              <span className={cn(
-                "ml-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black min-w-[18px] text-center",
-                activeTab === 'pronti' ? "bg-sky-100 dark:bg-sky-900 text-sky-600" : "bg-zinc-100 dark:bg-zinc-800 text-zinc-500"
-              )}>{prontiFiltrati.length}</span>
-            )}
-          </button>
-          <button 
-            onClick={() => setActiveTab('sedute')}
-            className={cn(
-              "flex-1 flex items-center justify-center gap-2 py-2.5 rounded-[18px] text-[10px] font-black uppercase tracking-widest transition-all",
-              activeTab === 'sedute' ? "bg-white dark:bg-zinc-800 text-sky-600 shadow-sm" : "text-zinc-400"
+              activeTab === 'sedute' && !mostraPronti ? "bg-white dark:bg-zinc-800 text-sky-600 shadow-sm" : "text-zinc-400"
             )}
           >
             <CalendarIcon size={14} />
-            Sedute
+            Esami programmati
             {futureSedute.length > 0 && (
               <span className={cn(
                 "ml-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black min-w-[18px] text-center",
-                activeTab === 'sedute' ? "bg-sky-100 dark:bg-sky-900 text-sky-600" : "bg-zinc-100 dark:bg-zinc-800 text-zinc-500"
+                activeTab === 'sedute' && !mostraPronti ? "bg-sky-100 dark:bg-sky-900 text-sky-600" : "bg-zinc-100 dark:bg-zinc-800 text-zinc-500"
               )}>{futureSedute.length}</span>
             )}
           </button>
@@ -383,7 +347,7 @@ export default function EsamiPage() {
             )}
           >
             <GraduationCap size={14} />
-            Archivio
+            Archivio esami
             {pastSedute.length > 0 && (
               <span className={cn(
                 "ml-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black min-w-[18px] text-center",
@@ -391,12 +355,32 @@ export default function EsamiPage() {
               )}>{pastSedute.length}</span>
             )}
           </button>
+          {/* Non è una terza pagina: è il pannello per assegnare gli allievi pronti */}
+          <button
+            onClick={() => { setActiveTab('sedute'); setMostraPronti(!mostraPronti); }}
+            title="Allievi pronti da assegnare a una seduta"
+            className={cn(
+              "flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-[18px] text-[10px] font-black uppercase tracking-widest transition-all shrink-0",
+              mostraPronti ? "bg-sky-500 text-white shadow-sm" : "text-zinc-400 hover:text-sky-600"
+            )}
+          >
+            <Users size={14} />
+            <span className="hidden sm:inline">Pronti</span>
+            {prontiFiltrati.length > 0 && (
+              <span className={cn(
+                "px-1.5 py-0.5 rounded-full text-[9px] font-black min-w-[18px] text-center",
+                mostraPronti ? "bg-white/25 text-white" : "bg-zinc-100 dark:bg-zinc-800 text-zinc-500"
+              )}>{prontiFiltrati.length}</span>
+            )}
+          </button>
         </div>
       </div>
       {/* Content Area */}
       <div className="flex-1 overflow-y-auto px-4 md:px-8 pb-32 no-scrollbar">
         <div className="max-w-5xl mx-auto">
-          {activeTab === 'pronti' ? (
+          {/* Pannello "allievi pronti" (non è una pagina a sé: si apre dalla scheda
+              "Esami programmati" per assegnare gli allievi a una seduta) */}
+          {activeTab === 'sedute' && mostraPronti ? (
             <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
               {prontiFiltrati.length === 0 ? (
                 <div className="py-16 flex flex-col items-center justify-center gap-4 text-center">
@@ -629,11 +613,23 @@ export default function EsamiPage() {
                         </span>
                         {s.ora_inizio && (
                           <span className="px-2 py-0.5 bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 rounded-full text-[10px] font-black flex items-center gap-1">
-                            <Clock size={9} /> {s.ora_inizio}
+                            <Clock size={9} /> {String(s.ora_inizio).slice(0, 5)}
                           </span>
                         )}
+                        {/* Esaminatore: campo della seduta */}
+                        <span className={cn(
+                          "px-2 py-0.5 rounded-full text-[10px] font-black flex items-center gap-1",
+                          s.esaminatore
+                            ? "bg-violet-100 dark:bg-violet-500/10 text-violet-600 dark:text-violet-400"
+                            : "bg-zinc-100 dark:bg-zinc-800 text-zinc-400"
+                        )}>
+                          <UserCircle size={9} /> {s.esaminatore || 'Esaminatore da assegnare'}
+                        </span>
                       </div>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">{s.note || 'Nessuna nota aggiuntiva'}</p>
+                      <p className="mt-1 text-[10px] font-bold text-zinc-400">
+                        Tocca la seduta per vedere gli allievi prenotati
+                      </p>
                     </div>
                   </div>
                   {isAdmin && (
@@ -647,9 +643,10 @@ export default function EsamiPage() {
                             n_candidati: s.n_candidati || 0,
                             note: s.note || '',
                             esaminatore: s.esaminatore || '',
-                            ora_inizio: '08:30',
+                            // l'orario della seduta va conservato, altrimenti si perde in modifica
+                            ora_inizio: String(s.ora_inizio || '08:30').slice(0, 5),
                             durata_blocco: 180,
-                            istruttori_ids: []
+                            istruttori_ids: s.istruttori_ids || []
                           });
                           setSelectedSeduta(s);
                           setIsModalOpen(true);
@@ -727,6 +724,11 @@ export default function EsamiPage() {
                               {s.esaminatore}
                             </span>
                           )}
+                          {s.ora_inizio && (
+                            <span className="px-2 py-0.5 bg-zinc-100 dark:bg-zinc-800 text-zinc-500 rounded-full text-[10px] font-bold flex items-center gap-1">
+                              <Clock size={9} /> {String(s.ora_inizio).slice(0, 5)}
+                            </span>
+                          )}
                         </div>
                         <p className="text-sm text-zinc-500 dark:text-zinc-500 font-bold">{s.note || 'Nessuna nota'}</p>
                       </div>
@@ -742,9 +744,9 @@ export default function EsamiPage() {
                               n_candidati: s.n_candidati || 0,
                               note: s.note || '',
                               esaminatore: s.esaminatore || '',
-                              ora_inizio: '08:30',
+                              ora_inizio: String(s.ora_inizio || '08:30').slice(0, 5),
                               durata_blocco: 180,
-                              istruttori_ids: []
+                              istruttori_ids: s.istruttori_ids || []
                             });
                             setSelectedSeduta(s);
                             setIsModalOpen(true);

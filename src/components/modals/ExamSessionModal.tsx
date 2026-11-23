@@ -31,7 +31,6 @@ import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/useToast';
 import { Cliente, Istruttore, Veicolo, SessioneEsame } from '@/lib/database.types';
 import { ConfirmBubble } from '@/components/ConfirmBubble';
-import { createAppointmentAction } from '@/actions/appointments';
 import { deleteAppointmentAction, notificaSpostamentoAction, notificaSessioneEsameAction } from '@/actions/appointment_actions';
 import { registraEsitoEsameAction } from '@/actions/clienti';
 
@@ -246,22 +245,11 @@ export default function ExamSessionModal({
         newVehicles.push(istr.veicolo_id);
       }
 
-      // Create new appointment
-      const startDateStr = `${session.data}T${session.ora_inizio || '08:30'}`;
-      const startDate = new Date(startDateStr);
-      await createAppointmentAction({
-        istruttore_id: istrId,
-        is_impegno: true,
-        nome_impegno: 'Esame di guida',
-        data: startDate.toISOString(),
-        data_solo: session.data,
-        durata: session.durata || 180,
-        stato: 'programmato',
-        veicolo_id: istr?.veicolo_id || null,
-        importo: null,
-        note: '',
-        sessione_esame_id: session.id
-      });
+      // NESSUN APPUNTAMENTO VIENE CREATO.
+      // Prima qui nasceva un impegno "Esame di guida" per ogni istruttore: era il
+      // "meta appuntamento" che sporcava il calendario. Ora la seduta si vede in
+      // calendario come BOLLA ESAME (src/app/calendar/page.tsx) e l'istruttore è
+      // semplicemente elencato in `sessioni_esame.istruttori_ids`.
     }
 
     const { error } = await supabase.from('sessioni_esame')
