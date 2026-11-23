@@ -196,24 +196,22 @@ function BollaEsame({
           : `Esame: ${seduta.nome || 'seduta'} — senza istruttore: spazio libero`
       }
       className={cn(
-        'w-full text-left rounded-2xl px-2.5 py-2 shadow-md active:scale-[0.98] transition-all overflow-hidden',
+        // Chip COMPATTO: una sola riga, così lo slot resta cliccabile per prenotare.
+        // `order-last`: la guida inserita a mano resta SOPRA la bolla nella cella.
+        'order-last w-full text-left rounded-lg px-1.5 py-1 shadow-sm active:scale-[0.98] transition-all overflow-hidden',
         occupaSpazio
           ? 'border border-violet-300/70 dark:border-violet-700/60 bg-gradient-to-br from-violet-500 to-fuchsia-600 text-white shadow-violet-500/25'
-          : 'border-2 border-dashed border-violet-400/70 dark:border-violet-600/70 bg-violet-50/70 dark:bg-violet-950/30 text-violet-700 dark:text-violet-300 shadow-violet-500/10'
+          : 'border-2 border-dashed border-violet-400/70 dark:border-violet-600/70 bg-violet-50/70 dark:bg-violet-950/30 text-violet-700 dark:text-violet-300'
       )}
     >
-      <div className="flex items-center gap-1.5">
-        <GraduationCap size={12} strokeWidth={3} className="shrink-0" />
-        <span className="text-[10px] font-black uppercase tracking-wider truncate">
-          Esame {occupaSpazio ? '' : '· virtuale'} · {ora}
-        </span>
+      <div className="flex items-center gap-1 min-w-0">
+        <GraduationCap size={10} strokeWidth={3} className="shrink-0" />
+        <span className="text-[9px] font-black uppercase tracking-wider shrink-0">{ora}</span>
+        <span className="text-[10px] font-black truncate">{seduta.nome || 'Esame'}</span>
+        {!occupaSpazio && (
+          <span className="text-[8px] font-bold uppercase opacity-70 shrink-0">virtuale</span>
+        )}
       </div>
-      <p className="text-[11px] font-black leading-tight truncate">{seduta.nome || 'Seduta d\'esame'}</p>
-      <p className={cn('text-[10px] font-bold truncate', occupaSpazio ? 'text-white/85' : 'text-violet-600/80 dark:text-violet-300/80')}>
-        {seduta.esaminatore || 'Esaminatore da assegnare'} · {seduta.candidati.length}
-        {seduta.n_candidati ? `/${seduta.n_candidati}` : ''} allievi
-        {occupaSpazio ? '' : ' · spazio libero'}
-      </p>
     </button>
   );
 }
@@ -871,11 +869,12 @@ export default function CalendarPage() {
       });
 
       if (sedutaCheOccupa) {
+        // La seduta segnala l'occupazione ma lo spostamento VINCE: si avvisa e si
+        // procede (la guida inserita a mano ha la precedenza sulla seduta).
         setToast({
-          message: `Spazio occupato dalla seduta d'esame "${sedutaCheOccupa.nome || 'seduta'}". Togli l'istruttore dalla seduta per liberarlo.`,
+          message: `Attenzione: fascia occupata dalla seduta d'esame "${sedutaCheOccupa.nome || 'seduta'}". La guida prevale.`,
           type: 'error'
         });
-        return;
       }
 
       setAppointments(prev => prev.map(apt => {

@@ -173,9 +173,11 @@ export async function createAppointmentAction(payload: {
     endISO,
     dateOnly
   );
-  if (sedutaInCorso) {
-    return { success: false, error: `Istruttore impegnato nella seduta d'esame "${sedutaInCorso}".` };
-  }
+  // La seduta SEGNALA l'occupazione ma non blocca: una guida inserita a mano vince
+  // (scelta esplicita dell'utente) e si restituisce un avviso da mostrare.
+  const avvisoSeduta = sedutaInCorso
+    ? `Attenzione: fascia occupata dalla seduta d'esame "${sedutaInCorso}". La guida è stata inserita lo stesso e prevale sulla seduta.`
+    : undefined;
 
   // 2. Client Check (skip for Impegni: they share the UFFICIO client ID)
   if (!payload.is_impegno) {
@@ -355,7 +357,7 @@ export async function createAppointmentAction(payload: {
   revalidatePath('/gestione');
   revalidatePath('/');
 
-  return { success: true, appointment, notificationSent, emailError, avviso };
+  return { success: true, appointment, notificationSent, emailError, avviso, avvisoSeduta };
 }
 
 export async function updateAppointmentAction(id: string, payload: any) {
@@ -453,9 +455,11 @@ export async function updateAppointmentAction(id: string, payload: any) {
     endISO,
     dateOnly
   );
-  if (sedutaInCorso) {
-    return { success: false, error: `Istruttore impegnato nella seduta d'esame "${sedutaInCorso}".` };
-  }
+  // La seduta SEGNALA l'occupazione ma non blocca: una guida inserita a mano vince
+  // (scelta esplicita dell'utente) e si restituisce un avviso da mostrare.
+  const avvisoSeduta = sedutaInCorso
+    ? `Attenzione: fascia occupata dalla seduta d'esame "${sedutaInCorso}". La guida è stata inserita lo stesso e prevale sulla seduta.`
+    : undefined;
 
   // 2. Client Check (skip for Impegni: they share the UFFICIO client ID)
   if (!payload.is_impegno) {
@@ -648,5 +652,5 @@ export async function updateAppointmentAction(id: string, payload: any) {
   revalidatePath('/gestione');
   revalidatePath('/');
 
-  return { success: true, appointment: data, notificationSent, emailError };
+  return { success: true, appointment: data, notificationSent, emailError, avvisoSeduta };
 }

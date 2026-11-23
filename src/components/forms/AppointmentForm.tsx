@@ -1080,6 +1080,13 @@ export const AppointmentForm = ({ onSuccess, onCancel, initialDate, initialTime,
         showToast(successMsg, 'success');
       }
 
+      // Fascia occupata da una seduta d'esame: la guida è stata creata lo stesso
+      // (prevale), ma l'utente deve saperlo.
+      const avvisoSeduta = (result as { avvisoSeduta?: string }).avvisoSeduta;
+      if (avvisoSeduta) {
+        showToast(avvisoSeduta, 'info');
+      }
+
       // Promemoria non salvato (migrazione mancante): va detto, altrimenti l'utente
       // crede di aver impostato un avviso che non arriverà mai.
       const avvisoPromemoria = (result as { avviso?: string | null }).avviso;
