@@ -52,6 +52,8 @@ import { Toast } from '@/components/Toast';
 import NewAppointmentModal from '@/components/modals/NewAppointmentModal';
 import DetailsModal from '@/components/modals/DetailsModal';
 import ExamSessionModal from '@/components/modals/ExamSessionModal';
+import { AnteprimaEsame } from '@/components/AnteprimaEsame';
+import { useHoverApriScheda } from '@/hooks/useHoverApriScheda';
 
 import DatePickerModal from '@/components/modals/DatePickerModal';
 import { ConfirmMultiInstructorModal } from '@/components/modals/ConfirmMultiInstructorModal';
@@ -135,7 +137,8 @@ type SedutaEsameCalendario = {
   esaminatore: string | null;
   n_candidati: number | null;
   istruttori_ids: string[] | null;
-  candidati: number;
+  /** Nomi degli allievi inseriti nella seduta (per la bolla e l'anteprima) */
+  candidati: string[];
 };
 
 /**
@@ -149,16 +152,42 @@ type SedutaEsameCalendario = {
  *
  * Cliccandola si aprono gli allievi; non crea e non modifica nessun appuntamento.
  */
-function BollaEsame({ seduta, onApri }: { seduta: SedutaEsameCalendario; onApri: () => void }) {
+function BollaEsame({
+  seduta,
+  onApri,
+  onAnteprima,
+  onChiudiAnteprima
+}: {
+  seduta: SedutaEsameCalendario;
+  onApri: () => void;
+  onAnteprima: (seduta: SedutaEsameCalendario, rect: DOMRect) => void;
+  onChiudiAnteprima: () => void;
+}) {
   const ora = String(seduta.ora_inizio || '08:30').slice(0, 5);
   const occupaSpazio = (seduta.istruttori_ids || []).length > 0;
+
+  /**
+   * Anteprima rapida: mouse fermo ~0,6s su PC, pressione prolungata su mobile.
+   * Su mobile il click che chiude la pressione NON deve aprire anche la scheda.
+   */
+  const anteprima = useHoverApriScheda(
+    (el) => onAnteprima(seduta, el.getBoundingClientRect()),
+    { ritardo: 600, onChiudi: onChiudiAnteprima }
+  );
 
   return (
     <button
       type="button"
+      {...anteprima}
       onClick={(e) => {
+        if (anteprima.consumaClick()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
+        onChiudiAnteprima();
         onApri();
       }}
       title={
@@ -181,7 +210,7 @@ function BollaEsame({ seduta, onApri }: { seduta: SedutaEsameCalendario; onApri:
       </div>
       <p className="text-[11px] font-black leading-tight truncate">{seduta.nome || 'Seduta d\'esame'}</p>
       <p className={cn('text-[10px] font-bold truncate', occupaSpazio ? 'text-white/85' : 'text-violet-600/80 dark:text-violet-300/80')}>
-        {seduta.esaminatore || 'Esaminatore da assegnare'} · {seduta.candidati}
+        {seduta.esaminatore || 'Esaminatore da assegnare'} · {seduta.candidati.length}
         {seduta.n_candidati ? `/${seduta.n_candidati}` : ''} allievi
         {occupaSpazio ? '' : ' · spazio libero'}
       </p>
@@ -210,6 +239,8 @@ export default function CalendarPage() {
   const [seduteEsame, setSeduteEsame] = useState<SedutaEsameCalendario[]>([]);
   /** Id della seduta aperta nel modale di dettaglio (allievi prenotati). */
   const [sessioneAperta, setSessioneAperta] = useState<string | null>(null);
+  /** Anteprima rapida della seduta: mouseover su PC, pressione prolungata su mobile. */
+  const [anteprimaSeduta, setAnteprimaSeduta] = useState<{ seduta: SedutaEsameCalendario; rect: DOMRect } | null>(null);
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [viewDays, setViewDays] = useState<1 | 3 | 5 | 7>(7);
   
@@ -549,12 +580,12 @@ export default function CalendarPage() {
       setErroreCaricamento(null);
 
       // ── SEDUTE D'ESAME DELLA SETTIMANA ─────────────────────────────────────
-      // Si leggono dalla tabella `sessioni_esame` (con il numero di allievi) e si
-      // mostrano come bolle: nessun impegno viene creato o richiesto.
+      // Si leggono dalla tabella `sessioni_esame` (con i nomi degli allievi, che
+      // servono all'anteprima) e si mostrano come bolle: nessun impegno creato.
       try {
         const { data: seduteData } = await supabase
           .from('sessioni_esame')
-          .select('id, nome, data, ora_inizio, esaminatore, n_candidati, istruttori_ids, clienti(count)')
+          .select('id, nome, data, ora_inizio, esaminatore, n_candidati, istruttori_ids, clienti(nome, cognome)')
           .gte('data', format(fetchStartDate, 'yyyy-MM-dd'))
           .lt('data', format(fetchEndDate, 'yyyy-MM-dd'))
           .order('data');
@@ -568,17 +599,25 @@ export default function CalendarPage() {
             esaminatore: string | null;
             n_candidati: number | null;
             istruttori_ids: string[] | null;
-            clienti?: { count?: number }[];
-          }[]).map((s) => ({
-            id: s.id,
-            nome: s.nome,
-            data: s.data,
-            ora_inizio: s.ora_inizio,
-            esaminatore: s.esaminatore,
-            n_candidati: s.n_candidati,
-            istruttori_ids: s.istruttori_ids,
-            candidati: s.clienti?.[0]?.count ?? 0
-          }))
+            clienti?: { nome: string | null; cognome: string | null }[] | null;
+          }[]).map((s) => {
+            const allievi = (s.clienti || [])
+              .filter(Boolean)
+              .map((c) => `${c.cognome || ''} ${c.nome || ''}`.trim())
+              .filter(Boolean)
+              .sort((a, b) => a.localeCompare(b, 'it'));
+
+            return {
+              id: s.id,
+              nome: s.nome,
+              data: s.data,
+              ora_inizio: s.ora_inizio,
+              esaminatore: s.esaminatore,
+              n_candidati: s.n_candidati,
+              istruttori_ids: s.istruttori_ids,
+              candidati: allievi
+            };
+          })
         );
       } catch {
         // la sezione esami non deve mai impedire la vista del calendario
@@ -1697,7 +1736,7 @@ export default function CalendarPage() {
                               }}
                             >
                               {seduteInCella.map((s) => (
-                                <BollaEsame key={s.id} seduta={s} onApri={() => setSessioneAperta(s.id)} />
+                                <BollaEsame key={s.id} seduta={s} onApri={() => setSessioneAperta(s.id)} onAnteprima={(seduta, rect) => setAnteprimaSeduta({ seduta, rect })} onChiudiAnteprima={() => setAnteprimaSeduta(null)} />
                               ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
@@ -1834,7 +1873,7 @@ export default function CalendarPage() {
                               }}
                             >
                               {seduteInCella.map((s) => (
-                                <BollaEsame key={s.id} seduta={s} onApri={() => setSessioneAperta(s.id)} />
+                                <BollaEsame key={s.id} seduta={s} onApri={() => setSessioneAperta(s.id)} onAnteprima={(seduta, rect) => setAnteprimaSeduta({ seduta, rect })} onChiudiAnteprima={() => setAnteprimaSeduta(null)} />
                               ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
@@ -1939,6 +1978,15 @@ export default function CalendarPage() {
         initialTime={newModalInitialData?.time}
         initialIstruttoreId={newModalInitialData?.istruttoreId}
       />
+
+      {/* Anteprima rapida della seduta: mouseover su PC, pressione prolungata su mobile */}
+      {anteprimaSeduta && (
+        <AnteprimaEsame
+          seduta={anteprimaSeduta.seduta}
+          rect={anteprimaSeduta.rect}
+          onClose={() => setAnteprimaSeduta(null)}
+        />
+      )}
 
       {/* Bolla esame cliccata: si aprono gli ALLIEVI della seduta.
           Nessun appuntamento viene creato o modificato. */}
