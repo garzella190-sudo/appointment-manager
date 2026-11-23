@@ -1487,6 +1487,10 @@ export default function CalendarPage() {
                     {displayDays.map((day: Date) => {
                       const isHoliday = isItalianHoliday(day) || isWeekend(day);
                       const isToday = isSameDay(day, new Date());
+                      // anche nella vista a colonne il giorno con una seduta è segnalato
+                      const giornoConEsame = seduteEsame.some(
+                        (s) => s.data === format(day, 'yyyy-MM-dd')
+                      );
                       return (
                         <div
                           key={`giorno-${day.toString()}`}
@@ -1501,6 +1505,11 @@ export default function CalendarPage() {
                           )}>
                             {format(day, 'EEE d MMM', { locale: it })}
                           </span>
+                          {giornoConEsame && (
+                            <div className="mt-0.5 mx-auto w-fit px-1.5 py-0.5 bg-amber-400 dark:bg-amber-500 text-white rounded text-[8px] font-black uppercase tracking-wider leading-none shadow-sm shadow-amber-400/30">
+                              🎓 Esame
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -1515,11 +1524,20 @@ export default function CalendarPage() {
                   const isHoliday = isItalianHoliday(day) || isWeekend(day);
                   const isToday = isSameDay(day, new Date());
                   const dayStr = format(day, 'yyyy-MM-dd');
-                  const hasEsame = appointments.some(a =>
-                    a.appointment_date === dayStr &&
-                    a.is_impegno &&
-                    a.tipo_impegno?.toUpperCase().includes('ESAME')
-                  );
+                  /**
+                   * Segnale "🎓 Esame" nell'intestazione del giorno: si vede da parte
+                   * di TUTTI (non dipende dal ruolo) e resta valido anche adesso che
+                   * le sedute non creano più appuntamenti. Si guarda prima la tabella
+                   * `sessioni_esame`, poi — per compatibilità — i vecchi impegni
+                   * "Esame di guida" rimasti a database.
+                   */
+                  const hasEsame =
+                    seduteEsame.some((s) => s.data === dayStr) ||
+                    appointments.some(a =>
+                      a.appointment_date === dayStr &&
+                      a.is_impegno &&
+                      a.tipo_impegno?.toUpperCase().includes('ESAME')
+                    );
                   return (
                     <div key={day.toString()} className={cn(
                       "flex-1 min-w-0 p-1 sm:p-2 text-center border-r border-zinc-200 dark:border-zinc-800 last:border-0",
