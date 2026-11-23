@@ -16,6 +16,7 @@ import { toggleProntoEsameAction, deleteSessioneEsameAction } from '@/actions/cl
 import { deleteImpegniBySessionAction } from '@/actions/impegni';
 import { notificaSessioneEsameAction } from '@/actions/appointment_actions';
 import ExamSessionModal from '@/components/modals/ExamSessionModal';
+import { istanteOraItaliana } from '@/lib/oraItalia';
 
 const supabase = createClient();
 
@@ -283,10 +284,31 @@ export default function EsamiPage() {
   };
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
-  
-  const futureSedute = sedute.filter(s => s.data >= todayStr);
+
+  /**
+   * ARCHIVIO "FINO AD OGGI": una seduta è considerata SVOLTA se
+   *  - è di un giorno precedente, oppure
+   *  - è di oggi e l'orario d'inizio è già passato (così quella di stasera resta
+   *    tra gli esami programmati, non sparisce nell'archivio).
+   * Prima si guardava solo `data < oggi`, quindi tutto ciò che era accaduto oggi
+   * non compariva in nessuna delle due pagine proprie.
+   */
+  const adessoMs = Date.now();
+  const eSvolta = (s: { data: string; ora_inizio?: string | null }) => {
+    if (s.data < todayStr) return true;
+    if (s.data > todayStr) return false;
+    const inizio = istanteOraItaliana(s.data, s.ora_inizio || '08:30');
+    return inizio !== null && inizio <= adessoMs;
+  };
+
+  // Esami programmati: da adesso in avanti
+  const futureSedute = sedute
+    .filter((s) => !eSvolta(s))
+    .sort((a, b) => a.data.localeCompare(b.data));
+
+  // Archivio: tutto ciò che è già svolto, fino ad oggi compreso (più recente in alto)
   const pastSedute = sedute
-    .filter(s => s.data < todayStr)
+    .filter(eSvolta)
     .sort((a, b) => b.data.localeCompare(a.data));
 
   // Filtriamo gli allievi pronti: non mostriamo quelli che hanno una seduta già passata
