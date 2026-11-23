@@ -317,6 +317,30 @@ export default function EsamiPage() {
     return c.sessioni_esame.data >= todayStr;
   });
 
+  /**
+   * ACCESSO ALLA SEZIONE.
+   * Gli esami sono per amministrazione e segreteria (l'istruttore ha la propria
+   * agenda). La voce in navbar è già filtrata; questo copre chi apre l'indirizzo
+   * per altre vie.
+   */
+  const puoVedereEsami = isAdmin || isSegreteria;
+
+  if (!loading && !puoVedereEsami) {
+    return (
+      <div className="flex flex-col h-full bg-[#F8FAFC] dark:bg-zinc-950 items-center justify-center p-8 text-center gap-4">
+        <div className="w-16 h-16 rounded-3xl bg-amber-50 dark:bg-amber-900/20 flex items-center justify-center">
+          <GraduationCap className="text-amber-500" size={30} />
+        </div>
+        <h2 className="text-lg font-black text-zinc-800 dark:text-white uppercase tracking-tight">
+          Sezione riservata
+        </h2>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-xs">
+          La gestione degli esami è disponibile solo per amministrazione e segreteria.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col h-full bg-[#F8FAFC] dark:bg-zinc-950 overflow-hidden">
       {/* Header */}

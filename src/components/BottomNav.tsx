@@ -108,10 +108,18 @@ const BottomNav = () => {
     { name: 'Calendario', href: '/calendar', icon: Calendar },
   ];
 
+  /**
+   * Voci di destra. "Esami" NON è per tutti: la sezione serve ad amministrazione e
+   * segreteria (l'istruttore ha solo la propria agenda e lo stato "pronto esame").
+   * Prima la voce era visibile a chiunque fosse loggato.
+   */
+  const puoVedereEsami = role === 'AdminDev' || role === 'admin' || role === 'segreteria';
+
   const navRight = [
     { name: 'Clienti',  href: '/clienti',  icon: UserCircle },
-    // Sezione esami: riattivata (era commentata) per AdminDev e admin.
-    { name: 'Esami',     href: '/esami',    icon: GraduationCap },
+    ...(puoVedereEsami
+      ? [{ name: 'Esami', href: '/esami', icon: GraduationCap }]
+      : []),
     { name: 'Gestione', href: '/gestione', icon: Wrench },
   ];
 
