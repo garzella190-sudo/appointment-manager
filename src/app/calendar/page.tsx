@@ -167,6 +167,21 @@ type SfondoFascia = {
   ultimo: boolean;
 };
 
+/**
+ * RIGA DEI RISULTATI DI RICERCA del calendario.
+ * Mostra data, ora, cliente, istruttore e stato: si capisce subito cosa si è trovato.
+ */
+type RisultatoRicerca = {
+  id: string;
+  quando: string;
+  cliente: string;
+  istruttore: string;
+  stato: string | null;
+  tipo: 'guida' | 'impegno';
+  /** 'YYYY-MM-DD' per saltare alla settimana giusta */
+  dataSolo: string;
+};
+
 /** Calcola gli sfondi che coprono la fascia [inizioSlot, fineSlot) del giorno. */
 function sfondiDellaFascia(params: {
   dataStr: string;
@@ -312,6 +327,18 @@ export default function CalendarPage() {
   const [sessioneAperta, setSessioneAperta] = useState<string | null>(null);
   /** Anteprima rapida della seduta: mouseover su PC, pressione prolungata su mobile. */
   const [anteprimaSeduta, setAnteprimaSeduta] = useState<{ seduta: SedutaEsameCalendario; rect: DOMRect } | null>(null);
+
+  /**
+   * RICERCA — stesso tasto della Home, anche qui.
+   * Cerca su TUTTO il calendario (non solo la settimana visibile): cliente o
+   * istruttore. Cliccando un risultato si salta a quella settimana e si apre la scheda.
+   */
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [risultatiRicerca, setRisultatiRicerca] = useState<RisultatoRicerca[] | null>(null);
+  const [ricercaInCorso, setRicercaInCorso] = useState(false);
+  /** Appuntamento da aprire appena la settimana è stata caricata */
+  const [apriDopoRicerca, setApriDopoRicerca] = useState<string | null>(null);
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [viewDays, setViewDays] = useState<1 | 3 | 5 | 7>(7);
   
@@ -810,6 +837,105 @@ export default function CalendarPage() {
     void fetchWeekAppointments({ silenzioso: true });
   });
 
+  /**
+   * RICERCA GLOBALE (come nella Home): cerca su TUTTO il calendario, non solo sulla
+   * settimana visibile, per cliente o istruttore. Parte da 2 caratteri.
+   */
+  useEffect(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q.length < 2) {
+      setRisultatiRicerca(null);
+      return;
+    }
+
+    let annullato = false;
+    setRicercaInCorso(true);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        // Supabase restituisce max 1000 righe per richiesta: si pagina
+        const PAGINA = 1000;
+        const righe: {
+          id: string;
+          inizio: string | null;
+          data: string;
+          stato: string | null;
+          clienti?: { nome: string | null; cognome: string | null } | { nome: string | null; cognome: string | null }[] | null;
+          istruttori?: { nome: string | null; cognome: string | null } | { nome: string | null; cognome: string | null }[] | null;
+        }[] = [];
+
+        for (let da = 0; da < 20000; da += PAGINA) {
+          const { data, error } = await supabase
+            .from('appuntamenti')
+            .select('id, inizio, data, stato, clienti(nome, cognome), istruttori(nome, cognome)')
+            .order('data', { ascending: false })
+            .range(da, da + PAGINA - 1);
+          if (error) break;
+          const blocco = (data || []) as typeof righe;
+          righe.push(...blocco);
+          if (blocco.length < PAGINA) break;
+        }
+
+        const trovati = righe
+          .map((riga) => {
+            const cliente = Array.isArray(riga.clienti) ? riga.clienti[0] : riga.clienti;
+            const istruttore = Array.isArray(riga.istruttori) ? riga.istruttori[0] : riga.istruttori;
+            const isUfficio = cliente?.nome === 'UFFICIO';
+            return {
+              id: riga.id,
+              quando: format(new Date(riga.inizio || riga.data), 'dd/MM/yyyy HH:mm', { locale: it }),
+              cliente: isUfficio
+                ? (cliente?.cognome || 'Impegno')
+                : `${cliente?.cognome || ''} ${cliente?.nome || ''}`.trim(),
+              istruttore: `${istruttore?.cognome || ''} ${istruttore?.nome || ''}`.trim(),
+              stato: riga.stato,
+              tipo: (isUfficio ? 'impegno' : 'guida') as RisultatoRicerca['tipo'],
+              // data per saltare alla settimana giusta
+              dataSolo: riga.data
+            };
+          })
+          .filter((riga) =>
+            (riga.cliente || '').toLowerCase().includes(q) ||
+            (riga.istruttore || '').toLowerCase().includes(q)
+          )
+          .slice(0, 40);
+
+        if (!annullato) {
+          setRisultatiRicerca(trovati);
+        }
+      } catch {
+        if (!annullato) setRisultatiRicerca([]);
+      } finally {
+        if (!annullato) setRicercaInCorso(false);
+      }
+    }, 300);
+
+    return () => {
+      annullato = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, supabaseClient]);
+
+  /**
+   * Va al risultato scelto: salta a quella settimana e apre la scheda
+   * (l'apertura avviene quando la settimana è caricata, vedi sotto).
+   */
+  const vaiAlRisultato = (risultato: RisultatoRicerca) => {
+    setCurrentDate(parseISO(`${risultato.dataSolo}T12:00:00`));
+    setApriDopoRicerca(risultato.id);
+    setShowSearch(false);
+    setSearchQuery('');
+  };
+
+  // Dopo il caricamento della settimana, apre la scheda dell'appuntamento trovato
+  useEffect(() => {
+    if (!apriDopoRicerca || loading) return;
+    const trovato = appointments.find((a) => a.id === apriDopoRicerca);
+    if (trovato) setSelectedAppointment(trovato);
+    // In ogni caso si chiude l'attesa: se non è nella settimana, non arriverà dopo
+    setApriDopoRicerca(null);
+  }, [apriDopoRicerca, loading, appointments]);
+
   useEffect(() => {
     if (mounted) fetchWeekAppointments();
 
@@ -1226,6 +1352,21 @@ export default function CalendarPage() {
                 </span>
               </button>
 
+              {/* CERCA: stesso tasto della Home (ricerca su tutto il calendario) */}
+              <button
+                type="button"
+                onClick={() => setShowSearch(!showSearch)}
+                title="Cerca appuntamento"
+                className={cn(
+                  "h-10 sm:h-9 w-10 sm:w-9 shrink-0 rounded-xl transition-all shadow-sm flex items-center justify-center absolute right-0 lg:static",
+                  showSearch
+                    ? "bg-zinc-200 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-inner"
+                    : "bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:text-sky-600"
+                )}
+              >
+                <Search size={16} />
+              </button>
+
                 <div className="flex items-center shrink-0 h-11 sm:h-10 gap-0.5 sm:gap-1.5 bg-zinc-100 dark:bg-zinc-900 p-0.5 sm:p-1 rounded-xl border border-zinc-200/50 dark:border-zinc-800/50 shadow-inner lg:absolute lg:left-1/2 lg:-translate-x-1/2">
                   <button
                     onClick={() => navigateWeek(-1)}
@@ -1498,6 +1639,85 @@ export default function CalendarPage() {
               </div>
             </Modal>
           </header>
+
+          {/*
+            PANNELLO DI RICERCA (come nella Home): cerca su TUTTO il calendario,
+            per cliente o istruttore. Cliccando un risultato si salta a quella
+            settimana e si apre la scheda.
+          */}
+          <div
+            className={cn(
+              "px-2 sm:px-4 md:px-6 transition-all duration-300 overflow-hidden flex-shrink-0",
+              showSearch ? "max-h-[440px] opacity-100 pb-2" : "max-h-0 opacity-0 pb-0"
+            )}
+          >
+            {showSearch && (
+              <div className="max-w-3xl mx-auto space-y-2">
+                <div className="relative group w-full">
+                  <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400 group-focus-within:text-sky-500 transition-colors" size={18} />
+                  <input
+                    autoFocus
+                    type="text"
+                    placeholder="Cerca cliente o istruttore (tutto il calendario)..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full h-11 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl pl-11 pr-10 outline-none focus:ring-4 focus:ring-sky-500/10 focus:border-sky-500 transition-all text-sm shadow-sm appearance-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Cancella la ricerca"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                    >
+                      <X size={16} />
+                    </button>
+                  )}
+                </div>
+
+                {searchQuery.trim().length >= 2 && (
+                  <div className="max-h-[300px] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-lg divide-y divide-zinc-100 dark:divide-zinc-800">
+                    {ricercaInCorso && (!risultatiRicerca || risultatiRicerca.length === 0) && (
+                      <p className="px-4 py-3 text-xs font-bold text-zinc-400">Cerco…</p>
+                    )}
+                    {risultatiRicerca && risultatiRicerca.length === 0 && !ricercaInCorso && (
+                      <p className="px-4 py-3 text-xs font-bold text-zinc-400">Nessun appuntamento trovato</p>
+                    )}
+                    {(risultatiRicerca || []).map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => vaiAlRisultato(r)}
+                        className="w-full text-left px-3 py-2 flex items-center gap-3 hover:bg-sky-50 dark:hover:bg-zinc-800/60 transition-colors"
+                      >
+                        <span className="shrink-0 text-[10px] font-black uppercase tracking-wider text-zinc-500 dark:text-zinc-400 tabular-nums">
+                          {r.quando}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-black text-zinc-900 dark:text-white truncate">
+                            {r.cliente || 'Senza nome'}
+                          </span>
+                          <span className="block text-[10px] font-bold text-zinc-400 truncate">
+                            {r.istruttore || 'Non assegnato'}
+                          </span>
+                        </span>
+                        {r.stato === 'annullato' && (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300 text-[9px] font-black uppercase">
+                            Disdetta
+                          </span>
+                        )}
+                        {r.tipo === 'impegno' && (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 text-[9px] font-black uppercase">
+                            Impegno
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           <ConflictsAlert />
 
