@@ -63,3 +63,7 @@ tmp/
 tabelle_dieta/
 scambia_righe_tabelle.py
 .vapid.txt
+
+# materiali social (caroselli): non fanno parte dell'app
+carosello_auto2026/
+prova_generatore.jpg
