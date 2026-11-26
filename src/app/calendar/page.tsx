@@ -134,6 +134,8 @@ type SedutaEsameCalendario = {
   nome: string | null;
   data: string;
   ora_inizio: string | null;
+  /** Durata in minuti: lo sfondo deve coprire i minuti reali della seduta */
+  durata: number | null;
   esaminatore: string | null;
   n_candidati: number | null;
   istruttori_ids: string[] | null;
@@ -141,32 +143,106 @@ type SedutaEsameCalendario = {
   candidati: string[];
 };
 
+/** "HH:mm" → minuti dalla mezzanotte. */
+function minutiDaOra(ora: string | null | undefined): number {
+  const [hh, mm] = String(ora || '00:00').slice(0, 5).split(':').map(Number);
+  return (Number.isNaN(hh) ? 0 : hh) * 60 + (Number.isNaN(mm) ? 0 : mm);
+}
+
 /**
- * SFONDO ESAME nella griglia.
+ * SFONDO DI UNA FASCIA: sedute d'esame e guide disdette.
  *
- * Non è cliccabile: colora la fascia della seduta e sta SOTTO gli appuntamenti
- * (che restano sopra e prenotabili). Il punto cliccabile per aprire la seduta è il
- * badge "🎓 Esame" nell'intestazione del giorno.
+ * Sono "sfondi" perché NON sono cliccabili: occupano lo spazio reale (tutti i minuti
+ * della loro durata) e stanno SOTTO gli appuntamenti, così una guida si può mettere
+ * sopra (una guida disdetta, in particolare, libera lo spazio).
  */
-function SfondoEsame({ seduta }: { seduta: SedutaEsameCalendario }) {
-  const ora = String(seduta.ora_inizio || '08:30').slice(0, 5);
-  const occupaSpazio = (seduta.istruttori_ids || []).length > 0;
+type SfondoFascia = {
+  chiave: string;
+  tipo: 'esame' | 'disdetta';
+  /** Solo il nome: per gli esami è quello dato nella pagina Esami */
+  etichetta: string;
+  /** Prima fascia dell'evento: qui si scrive l'etichetta */
+  primo: boolean;
+  /** Ultima fascia dell'evento: qui si chiudono gli angoli */
+  ultimo: boolean;
+};
+
+/** Calcola gli sfondi che coprono la fascia [inizioSlot, fineSlot) del giorno. */
+function sfondiDellaFascia(params: {
+  dataStr: string;
+  inizioSlot: number;
+  fineSlot: number;
+  sedute: SedutaEsameCalendario[];
+  appuntamenti: Appointment[];
+}): SfondoFascia[] {
+  const { dataStr, inizioSlot, fineSlot, sedute, appuntamenti } = params;
+  const sfondi: SfondoFascia[] = [];
+
+  // SEDUTE D'ESAME: coprono la loro durata reale (3 ore se non specificata)
+  for (const s of sedute) {
+    if (s.data !== dataStr) continue;
+    const inizio = minutiDaOra(s.ora_inizio || '08:30');
+    const fine = inizio + (Number(s.durata) || 180);
+    if (inizio < fineSlot && fine > inizioSlot) {
+      sfondi.push({
+        chiave: `esame-${s.id}`,
+        tipo: 'esame',
+        etichetta: s.nome || 'Esame',
+        primo: inizio >= inizioSlot && inizio < fineSlot,
+        ultimo: fine > inizioSlot && fine <= fineSlot
+      });
+    }
+  }
+
+  // GUIDE DISDETTE: da card diventano sfondo, così lo spazio resta prenotabile
+  for (const a of appuntamenti) {
+    if (a.stato !== 'annullato') continue;
+    if (a.appointment_date !== dataStr) continue;
+    const inizio = minutiDaOra(a.appointment_time);
+    const fine = inizio + (Number(a.duration) || 60);
+    if (inizio < fineSlot && fine > inizioSlot) {
+      sfondi.push({
+        chiave: `disdetta-${a.id}`,
+        tipo: 'disdetta',
+        etichetta: `${a.client_name} · disdetta`,
+        primo: inizio >= inizioSlot && inizio < fineSlot,
+        ultimo: fine > inizioSlot && fine <= fineSlot
+      });
+    }
+  }
+
+  return sfondi;
+}
+
+/** Rendering di uno sfondo (una "piastrella" per fascia: insieme formano la banda). */
+function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
+  const stileEsame =
+    'bg-violet-500/15 dark:bg-violet-400/15 border-violet-400/45 dark:border-violet-500/45';
+  const stileDisdetta =
+    'bg-zinc-400/20 dark:bg-zinc-400/10 border-zinc-400/50 dark:border-zinc-500/50';
 
   return (
     <div
       aria-hidden="true"
-      title={`Esame ${ora} — ${seduta.nome || 'seduta'}${occupaSpazio ? '' : ' (virtuale)'}`}
       className={cn(
-        'pointer-events-none absolute inset-0 z-0 rounded-lg overflow-hidden flex items-start gap-1 px-1.5 py-0.5',
-        occupaSpazio
-          ? 'bg-violet-500/15 dark:bg-violet-400/15 border border-violet-400/40 dark:border-violet-500/40'
-          : 'bg-violet-400/10 dark:bg-violet-300/10 border border-dashed border-violet-400/50 dark:border-violet-500/50'
+        'pointer-events-none absolute inset-0 z-0 flex items-start overflow-hidden border-x px-1.5 py-0.5',
+        sfondo.tipo === 'esame' ? stileEsame : stileDisdetta,
+        sfondo.primo && 'rounded-t-lg border-t',
+        sfondo.ultimo && 'rounded-b-lg border-b'
       )}
     >
-      <GraduationCap size={10} strokeWidth={3} className="mt-0.5 shrink-0 text-violet-600/70 dark:text-violet-300/70" />
-      <span className="text-[9px] font-black uppercase tracking-wider truncate text-violet-700/70 dark:text-violet-300/70">
-        {ora} {seduta.nome || 'esame'}{occupaSpazio ? '' : ' · virtuale'}
-      </span>
+      {sfondo.primo && (
+        <span
+          className={cn(
+            'text-[9px] font-black uppercase tracking-wider truncate',
+            sfondo.tipo === 'esame'
+              ? 'text-violet-700/75 dark:text-violet-300/75'
+              : 'text-zinc-600/70 dark:text-zinc-300/60'
+          )}
+        >
+          {sfondo.etichetta}
+        </span>
+      )}
     </div>
   );
 }
@@ -580,7 +656,7 @@ export default function CalendarPage() {
       try {
         const { data: seduteData } = await supabase
           .from('sessioni_esame')
-          .select('id, nome, data, ora_inizio, esaminatore, n_candidati, istruttori_ids, clienti(nome, cognome)')
+          .select('id, nome, data, ora_inizio, durata, esaminatore, n_candidati, istruttori_ids, clienti(nome, cognome)')
           .gte('data', format(fetchStartDate, 'yyyy-MM-dd'))
           .lt('data', format(fetchEndDate, 'yyyy-MM-dd'))
           .order('data');
@@ -591,6 +667,7 @@ export default function CalendarPage() {
             nome: string | null;
             data: string;
             ora_inizio: string | null;
+            durata: number | null;
             esaminatore: string | null;
             n_candidati: number | null;
             istruttori_ids: string[] | null;
@@ -607,6 +684,7 @@ export default function CalendarPage() {
               nome: s.nome,
               data: s.data,
               ora_inizio: s.ora_inizio,
+              durata: s.durata ?? null,
               esaminatore: s.esaminatore,
               n_candidati: s.n_candidati,
               istruttori_ids: s.istruttori_ids,
@@ -1716,6 +1794,9 @@ export default function CalendarPage() {
 
                         const cellAppointments = processedDayAppointments
                           .filter(apt => {
+                            // Le guide DISDETTE non sono card: diventano sfondo (vedi
+                            // `sfondiDellaFascia`), così lo spazio torna libero.
+                            if (apt.stato === 'annullato') return false;
                             if (!apt.isVisible) return false;
                             const aptTime = apt.appointment_time.slice(0, 5);
                             return (
@@ -1737,11 +1818,17 @@ export default function CalendarPage() {
                         });
                         const sortedTimes = Object.keys(appointmentsByTime).sort();
 
-                        // Bolle esame: le sedute che iniziano in questa fascia oraria
-                        const seduteInCella = seduteEsame.filter((s) => {
-                          if (s.data !== dateStr) return false;
-                          const ora = String(s.ora_inizio || '08:30').slice(0, 5);
-                          return ora >= slotStartTime && ora < slotEndTime;
+                        /**
+                         * SFONDI della fascia: sedute d'esame e guide DISDETTE.
+                         * Non sono cliccabili e stanno sotto: una guida nuova si può
+                         * mettere sopra (lo spazio di una disdetta torna prenotabile).
+                         */
+                        const sfondi = sfondiDellaFascia({
+                          dataStr: dateStr,
+                          inizioSlot: minutiDaOra(slotStartTime),
+                          fineSlot: minutiDaOra(slotEndTime),
+                          sedute: seduteEsame,
+                          appuntamenti: dayAppointments
                         });
 
                         return (
@@ -1754,8 +1841,8 @@ export default function CalendarPage() {
                                 handleCellClick(dateStr, slot);
                               }}
                             >
-                              {seduteInCella.map((s) => (
-                                <SfondoEsame key={s.id} seduta={s} />
+                              {sfondi.map((s) => (
+                                <SfondoFasciaTile key={s.chiave} sfondo={s} />
                               ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
@@ -1850,6 +1937,9 @@ export default function CalendarPage() {
 
                         const cellAppointments = processedDayAppointments
                           .filter(apt => {
+                            // Le guide DISDETTE non sono card: diventano sfondo (vedi
+                            // `sfondiDellaFascia`), così lo spazio torna libero.
+                            if (apt.stato === 'annullato') return false;
                             if (!apt.isVisible) return false;
                             const aptTime = apt.appointment_time.slice(0, 5);
                             return (
@@ -1871,15 +1961,19 @@ export default function CalendarPage() {
                         });
                         const sortedTimes = Object.keys(appointmentsByTime).sort();
 
-                        // Bolle esame: una seduta non appartiene a un singolo istruttore,
-                        // quindi si mostra nella PRIMA colonna del giorno (istIdx === 0).
-                        const seduteInCella = istIdx === 0
-                          ? seduteEsame.filter((s) => {
-                              if (s.data !== dateStr) return false;
-                              const ora = String(s.ora_inizio || '08:30').slice(0, 5);
-                              return ora >= slotStartTime && ora < slotEndTime;
-                            })
-                          : [];
+                        /**
+                         * SFONDI della fascia nella vista a colonne:
+                         *  - sedute d'esame: solo nella prima colonna del giorno (non
+                         *    appartengono a un singolo istruttore);
+                         *  - guide disdette: nella colonna del loro istruttore.
+                         */
+                        const sfondi = sfondiDellaFascia({
+                          dataStr: dateStr,
+                          inizioSlot: minutiDaOra(slotStartTime),
+                          fineSlot: minutiDaOra(slotEndTime),
+                          sedute: istIdx === 0 ? seduteEsame : [],
+                          appuntamenti: dayAppointments.filter((a) => a.trainer_id === ist.id)
+                        });
 
                         return (
                           <DroppableCell key={cellId} id={cellId} className={cellBorderClass} zIndex={timeSlots.length - timeSlots.indexOf(slot)}>
@@ -1891,8 +1985,8 @@ export default function CalendarPage() {
                                 handleCellClick(dateStr, slot, ist.id);
                               }}
                             >
-                              {seduteInCella.map((s) => (
-                                <SfondoEsame key={s.id} seduta={s} />
+                              {sfondi.map((s) => (
+                                <SfondoFasciaTile key={s.chiave} sfondo={s} />
                               ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
