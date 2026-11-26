@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   TriangleAlert,
   GraduationCap,
+  Car,
   X
 } from 'lucide-react';
 import { Modal } from '@/components/Modal';
@@ -173,11 +174,22 @@ type SfondoFascia = {
  */
 type RisultatoRicerca = {
   id: string;
+  /** Riga data+ora compatta (usata nei titoli) */
   quando: string;
+  /** Data estesa, come nella Home: "lun 3 mar 2025" */
+  dataEstesa: string;
+  /** Orario 'HH:mm' */
+  ora: string;
   cliente: string;
   istruttore: string;
   stato: string | null;
   tipo: 'guida' | 'impegno';
+  /** Veicolo sintetico "Nome (TARGA)", se assegnato */
+  veicolo: string | null;
+  /** Tipo patente richiesta (es. "B"), quando disponibile */
+  patente: string | null;
+  /** L'appuntamento è già passato (data/ora precedenti ad adesso) */
+  svolta: boolean;
   /** 'YYYY-MM-DD' per saltare alla settimana giusta */
   dataSolo: string;
 };
@@ -337,6 +349,8 @@ export default function CalendarPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [risultatiRicerca, setRisultatiRicerca] = useState<RisultatoRicerca[] | null>(null);
   const [ricercaInCorso, setRicercaInCorso] = useState(false);
+  /** Filtro dei risultati, come nella Home: tutte / future / svolte / annullate */
+  const [searchScope, setSearchScope] = useState<'tutte' | 'future' | 'svolte' | 'annullate'>('tutte');
   /** Appuntamento da aprire appena la settimana è stata caricata */
   const [apriDopoRicerca, setApriDopoRicerca] = useState<string | null>(null);
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
@@ -860,14 +874,18 @@ export default function CalendarPage() {
           inizio: string | null;
           data: string;
           stato: string | null;
-          clienti?: { nome: string | null; cognome: string | null } | { nome: string | null; cognome: string | null }[] | null;
+          clienti?:
+            | { nome: string | null; cognome: string | null; patente_richiesta_id?: string | null }
+            | { nome: string | null; cognome: string | null; patente_richiesta_id?: string | null }[]
+            | null;
           istruttori?: { nome: string | null; cognome: string | null } | { nome: string | null; cognome: string | null }[] | null;
+          veicoli?: { nome: string | null; targa: string | null } | { nome: string | null; targa: string | null }[] | null;
         }[] = [];
 
         for (let da = 0; da < 20000; da += PAGINA) {
           const { data, error } = await supabase
             .from('appuntamenti')
-            .select('id, inizio, data, stato, clienti(nome, cognome), istruttori(nome, cognome)')
+            .select('id, inizio, data, stato, clienti(nome, cognome, patente_richiesta_id), istruttori(nome, cognome), veicoli(nome, targa)')
             .order('data', { ascending: false })
             .range(da, da + PAGINA - 1);
           if (error) break;
@@ -876,20 +894,37 @@ export default function CalendarPage() {
           if (blocco.length < PAGINA) break;
         }
 
+        // Tipi patente (per il badge "PAT." come nella Home)
+        const patentiMap = new Map<string, string>();
+        const { data: patentiData } = await supabase.from('patenti').select('id, tipo');
+        for (const p of (patentiData || []) as { id: string; tipo: string }[]) {
+          patentiMap.set(p.id, p.tipo);
+        }
+
+        const adesso = Date.now();
+
         const trovati = righe
           .map((riga) => {
             const cliente = Array.isArray(riga.clienti) ? riga.clienti[0] : riga.clienti;
             const istruttore = Array.isArray(riga.istruttori) ? riga.istruttori[0] : riga.istruttori;
+            const veicolo = Array.isArray(riga.veicoli) ? riga.veicoli[0] : riga.veicoli;
             const isUfficio = cliente?.nome === 'UFFICIO';
+            const istante = new Date(riga.inizio || riga.data);
+            const patenteId = cliente?.patente_richiesta_id || null;
             return {
               id: riga.id,
-              quando: format(new Date(riga.inizio || riga.data), 'dd/MM/yyyy HH:mm', { locale: it }),
+              quando: format(istante, 'dd/MM/yyyy HH:mm', { locale: it }),
+              dataEstesa: format(istante, 'EEE d MMM yyyy', { locale: it }),
+              ora: format(istante, 'HH:mm', { locale: it }),
               cliente: isUfficio
                 ? (cliente?.cognome || 'Impegno')
                 : `${cliente?.cognome || ''} ${cliente?.nome || ''}`.trim(),
               istruttore: `${istruttore?.cognome || ''} ${istruttore?.nome || ''}`.trim(),
               stato: riga.stato,
               tipo: (isUfficio ? 'impegno' : 'guida') as RisultatoRicerca['tipo'],
+              veicolo: veicolo ? `${veicolo.nome || ''} (${veicolo.targa || ''})` : null,
+              patente: patenteId ? (patentiMap.get(patenteId) || 'B') : null,
+              svolta: istante.getTime() < adesso,
               // data per saltare alla settimana giusta
               dataSolo: riga.data
             };
@@ -898,7 +933,7 @@ export default function CalendarPage() {
             (riga.cliente || '').toLowerCase().includes(q) ||
             (riga.istruttore || '').toLowerCase().includes(q)
           )
-          .slice(0, 40);
+          .slice(0, 300);
 
         if (!annullato) {
           setRisultatiRicerca(trovati);
@@ -1269,6 +1304,17 @@ export default function CalendarPage() {
 
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [newModalInitialData, setNewModalInitialData] = useState<{ date: string; time: string; istruttoreId?: string } | null>(null);
+
+  /*
+   * RICERCA: come nella Home i risultati NON sono un menu a tendina che spinge
+   * giù il calendario. Quando la ricerca è attiva la griglia viene nascosta
+   * (resta montata) e al suo posto, nella stessa area, compaiono i risultati.
+   */
+  const ricercaAttiva = showSearch && searchQuery.trim().length >= 2;
+  const risultatiTutti = risultatiRicerca || [];
+  const risultatiFuture = risultatiTutti.filter((r) => r.stato !== 'annullato' && !r.svolta);
+  const risultatiSvolte = risultatiTutti.filter((r) => r.stato !== 'annullato' && r.svolta);
+  const risultatiAnnullate = risultatiTutti.filter((r) => r.stato === 'annullato');
 
   const handleCellClick = (dateStr: string, slot: string, istruttoreId?: string) => {
     if (Date.now() - datePickerCloseTime < 500) return;
@@ -1641,18 +1687,18 @@ export default function CalendarPage() {
           </header>
 
           {/*
-            PANNELLO DI RICERCA (come nella Home): cerca su TUTTO il calendario,
-            per cliente o istruttore. Cliccando un risultato si salta a quella
-            settimana e si apre la scheda.
+            PANNELLO DI RICERCA (come nella Home): qui c'è SOLO il campo di ricerca.
+            I risultati compaiono al posto del calendario, nell'area contenuti qui
+            sotto: nessun menu a tendina che spinge giù la griglia.
           */}
           <div
             className={cn(
               "px-2 sm:px-4 md:px-6 transition-all duration-300 overflow-hidden flex-shrink-0",
-              showSearch ? "max-h-[440px] opacity-100 pb-2" : "max-h-0 opacity-0 pb-0"
+              showSearch ? "max-h-[120px] opacity-100 pb-2" : "max-h-0 opacity-0 pb-0"
             )}
           >
             {showSearch && (
-              <div className="max-w-3xl mx-auto space-y-2">
+              <div className="max-w-3xl mx-auto">
                 <div className="relative group w-full">
                   <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400 group-focus-within:text-sky-500 transition-colors" size={18} />
                   <input
@@ -1674,52 +1720,11 @@ export default function CalendarPage() {
                     </button>
                   )}
                 </div>
-
-                {searchQuery.trim().length >= 2 && (
-                  <div className="max-h-[300px] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-lg divide-y divide-zinc-100 dark:divide-zinc-800">
-                    {ricercaInCorso && (!risultatiRicerca || risultatiRicerca.length === 0) && (
-                      <p className="px-4 py-3 text-xs font-bold text-zinc-400">Cerco…</p>
-                    )}
-                    {risultatiRicerca && risultatiRicerca.length === 0 && !ricercaInCorso && (
-                      <p className="px-4 py-3 text-xs font-bold text-zinc-400">Nessun appuntamento trovato</p>
-                    )}
-                    {(risultatiRicerca || []).map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => vaiAlRisultato(r)}
-                        className="w-full text-left px-3 py-2 flex items-center gap-3 hover:bg-sky-50 dark:hover:bg-zinc-800/60 transition-colors"
-                      >
-                        <span className="shrink-0 text-[10px] font-black uppercase tracking-wider text-zinc-500 dark:text-zinc-400 tabular-nums">
-                          {r.quando}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-xs font-black text-zinc-900 dark:text-white truncate">
-                            {r.cliente || 'Senza nome'}
-                          </span>
-                          <span className="block text-[10px] font-bold text-zinc-400 truncate">
-                            {r.istruttore || 'Non assegnato'}
-                          </span>
-                        </span>
-                        {r.stato === 'annullato' && (
-                          <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300 text-[9px] font-black uppercase">
-                            Disdetta
-                          </span>
-                        )}
-                        {r.tipo === 'impegno' && (
-                          <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 text-[9px] font-black uppercase">
-                            Impegno
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </div>
 
-          <ConflictsAlert />
+          {!ricercaAttiva && <ConflictsAlert />}
 
           {/*
             Se il caricamento fallisce (colonne mancanti, rete, permessi) il calendario
@@ -1752,8 +1757,153 @@ export default function CalendarPage() {
             </div>
           )}
 
+          {/*
+            RISULTATI DELLA RICERCA — identici alla Home: titolo sticky con il
+            conteggio, filtri Tutte/Future/Svolte/Annullate e righe-card.
+            La griglia sotto resta montata ma nascosta (nessuno scroll, nessun
+            salto di layout).
+          */}
+          {ricercaAttiva && (
+            <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide px-2 sm:px-4 md:px-6 pb-2">
+              <div className="mx-auto w-full max-w-3xl space-y-3 pb-28">
+                <div className="sticky top-0 z-30 -mx-1 px-1 h-9 flex items-center justify-between gap-2 bg-zinc-50 dark:bg-zinc-950">
+                  <h2 className="text-xl font-black text-zinc-900 dark:text-zinc-100 uppercase tracking-tight truncate leading-none">
+                    Ricerca: {searchQuery.trim()}
+                  </h2>
+                  <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest shrink-0">
+                    {ricercaInCorso && risultatiTutti.length === 0
+                      ? 'Cerco…'
+                      : `${risultatiTutti.length} Risultati`}
+                  </span>
+                </div>
+
+                {ricercaInCorso && risultatiTutti.length === 0 ? (
+                  <div className="py-16 flex flex-col items-center justify-center gap-4 text-zinc-400">
+                    <Loader2 className="animate-spin text-sky-500" size={36} />
+                    <p className="text-sm font-medium">Cerco in tutto il calendario...</p>
+                  </div>
+                ) : risultatiTutti.length === 0 ? (
+                  <div className="p-10 text-center bg-zinc-50 dark:bg-zinc-900/30 rounded-3xl border border-dashed border-zinc-200 dark:border-zinc-800">
+                    <p className="text-zinc-900 dark:text-zinc-100 font-bold">Nessuna guida trovata</p>
+                    <p className="text-zinc-500 text-sm mt-1">Nessun appuntamento per “{searchQuery.trim()}” in tutto il calendario.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 sm:flex gap-1.5 p-1 bg-zinc-100 dark:bg-zinc-900 rounded-xl border border-zinc-200/60 dark:border-zinc-800/60">
+                      {([
+                        ['tutte', 'Tutte', risultatiTutti.length],
+                        ['future', 'Future', risultatiFuture.length],
+                        ['svolte', 'Svolte', risultatiSvolte.length],
+                        ['annullate', 'Annullate', risultatiAnnullate.length],
+                      ] as const).map(([valore, etichetta, quante]) => (
+                        <button
+                          key={valore}
+                          type="button"
+                          onClick={() => setSearchScope(valore)}
+                          className={cn(
+                            "flex-1 h-9 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all px-1 whitespace-nowrap",
+                            searchScope === valore
+                              ? valore === 'annullate'
+                                ? "bg-white dark:bg-zinc-800 text-red-600 dark:text-red-400 shadow-sm"
+                                : "bg-white dark:bg-zinc-800 text-sky-600 dark:text-sky-400 shadow-sm"
+                              : valore === 'annullate'
+                                ? "text-red-400/70"
+                                : "text-zinc-400"
+                          )}
+                        >
+                          {etichetta} {quante}
+                        </button>
+                      ))}
+                    </div>
+
+                    {([
+                      ['future', 'Guide future', risultatiFuture, 'bg-emerald-500'],
+                      ['svolte', 'Guide svolte', risultatiSvolte, 'bg-zinc-400'],
+                      ['annullate', 'Guide annullate', risultatiAnnullate, 'bg-red-500'],
+                    ] as const).map(([chiave, titolo, elenco, pallino]) => {
+                      if (searchScope !== 'tutte' && searchScope !== chiave) return null;
+                      if (elenco.length === 0) return null;
+                      const rosso = chiave === 'annullate';
+                      return (
+                        <section key={chiave} className="space-y-2">
+                          <div className="flex items-center gap-2 px-1">
+                            <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", pallino)} />
+                            <h3 className={cn(
+                              "text-[11px] font-black uppercase tracking-widest",
+                              rosso ? "text-red-500 dark:text-red-400" : "text-zinc-500 dark:text-zinc-400"
+                            )}>
+                              {titolo}
+                            </h3>
+                            <span className={cn("text-[10px] font-bold shrink-0", rosso ? "text-red-400" : "text-zinc-400")}>
+                              {elenco.length}
+                            </span>
+                            <div className={cn("flex-1 h-[1px]", rosso ? "bg-red-200 dark:bg-red-900/50" : "bg-zinc-200 dark:bg-zinc-800")} />
+                          </div>
+                          <div className="grid grid-cols-1 gap-2">
+                            {elenco.map((r) => {
+                              const annullata = r.stato === 'annullato';
+                              return (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  onClick={() => vaiAlRisultato(r)}
+                                  className={cn(
+                                    "w-full text-left border shadow-sm rounded-2xl p-3 flex items-center justify-between gap-3 transition-all hover:border-sky-500/50 hover:shadow-lg hover:shadow-sky-500/5",
+                                    annullata
+                                      ? "bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 opacity-60"
+                                      : "bg-white dark:bg-zinc-900/50 border-zinc-100 dark:border-zinc-800"
+                                  )}
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[10px] font-black uppercase tracking-widest text-zinc-400 dark:text-zinc-500">
+                                      {r.dataEstesa} · {r.ora}
+                                    </p>
+                                    <p className="font-bold text-zinc-900 dark:text-zinc-100 truncate">{r.cliente || 'Senza nome'}</p>
+                                    <p className="text-[10px] font-bold text-zinc-400 dark:text-zinc-500 truncate">
+                                      {r.istruttore || 'Non assegnato'}
+                                    </p>
+                                  </div>
+                                  <div className="flex flex-col items-end gap-1 shrink-0">
+                                    {r.tipo === 'impegno' && (
+                                      <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border border-amber-100 dark:border-amber-900/50">
+                                        Impegno
+                                      </span>
+                                    )}
+                                    {r.patente && (
+                                      <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 border border-zinc-200/60 dark:border-zinc-700/50">
+                                        PAT. {r.patente}
+                                      </span>
+                                    )}
+                                    {r.veicolo && (
+                                      <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 border border-sky-100 dark:border-sky-900/50 flex items-center gap-1 max-w-[110px]">
+                                        <Car size={9} className="shrink-0" />
+                                        <span className="truncate">{r.veicolo}</span>
+                                      </span>
+                                    )}
+                                    {annullata && (
+                                      <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border border-red-100 dark:border-red-900/50">
+                                        Annullata
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div
-            className="flex-1 px-0.5 sm:px-1 md:px-2 pb-2 md:pb-4 overflow-hidden flex flex-col"
+            className={cn(
+              "flex-1 px-0.5 sm:px-1 md:px-2 pb-2 md:pb-4 overflow-hidden flex flex-col",
+              ricercaAttiva && "hidden"
+            )}
           >
             <div className="bg-white dark:bg-zinc-900/80 rounded-t-[24px] sm:rounded-t-[32px] md:rounded-t-[40px] shadow-2xl shadow-blue-500/5 border border-zinc-100 dark:border-zinc-800 overflow-hidden flex flex-col h-full rounded-b-[24px] sm:rounded-b-[32px] md:rounded-b-[40px] scrollbar-hide relative">
               <ScrollbarOrizzontale
