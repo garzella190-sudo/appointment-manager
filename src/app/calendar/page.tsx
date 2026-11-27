@@ -160,9 +160,13 @@ function minutiDaOra(ora: string | null | undefined): number {
 type SfondoFascia = {
   chiave: string;
   tipo: 'esame' | 'disdetta';
-  /** Solo il nome: per gli esami è quello dato nella pagina Esami */
+  /** Riga in evidenza: nome del cliente (o nome della seduta per gli esami) */
   etichetta: string;
-  /** Prima fascia dell'evento: qui si scrive l'etichetta */
+  /** Orario dell'evento "09:00–10:00" */
+  orario: string | null;
+  /** Riga secondaria: istruttore · veicolo (esami: esaminatore) */
+  dettaglio: string | null;
+  /** Prima fascia dell'evento: qui si scrivono le etichette */
   primo: boolean;
   /** Ultima fascia dell'evento: qui si chiudono gli angoli */
   ultimo: boolean;
@@ -194,6 +198,13 @@ type RisultatoRicerca = {
   dataSolo: string;
 };
 
+/** "09:00 – 10:00" a partire da ora e minuti finali (minuti dalla mezzanotte). */
+function intervalloOrario(oraInizio: string, minutiFine: number): string {
+  const hh = String(Math.floor(minutiFine / 60) % 24).padStart(2, '0');
+  const mm = String(minutiFine % 60).padStart(2, '0');
+  return `${oraInizio.slice(0, 5)}–${hh}:${mm}`;
+}
+
 /** Calcola gli sfondi che coprono la fascia [inizioSlot, fineSlot) del giorno. */
 function sfondiDellaFascia(params: {
   dataStr: string;
@@ -215,23 +226,32 @@ function sfondiDellaFascia(params: {
         chiave: `esame-${s.id}`,
         tipo: 'esame',
         etichetta: s.nome || 'Esame',
+        orario: intervalloOrario(s.ora_inizio || '08:30', fine),
+        dettaglio: s.esaminatore ? `Esaminatore: ${s.esaminatore}` : null,
         primo: inizio >= inizioSlot && inizio < fineSlot,
         ultimo: fine > inizioSlot && fine <= fineSlot
       });
     }
   }
 
-  // GUIDE DISDETTE: da card diventano sfondo, così lo spazio resta prenotabile
+  // GUIDE DISDETTE: da card diventano sfondo, così lo spazio resta prenotabile.
+  // I dettagli restano leggibili (orario, cliente, istruttore, veicolo): la guida
+  // continua a raccontare cos'era, semplicemente non occupa più lo spazio.
   for (const a of appuntamenti) {
     if (a.stato !== 'annullato') continue;
     if (a.appointment_date !== dataStr) continue;
     const inizio = minutiDaOra(a.appointment_time);
     const fine = inizio + (Number(a.duration) || 60);
     if (inizio < fineSlot && fine > inizioSlot) {
+      const veicolo = a.vehicle_id && a.vehicle_id !== 'Nessuno' ? a.vehicle_id : null;
+      const istruttore = a.istruttore?.name && a.istruttore.name !== 'Non ass.' ? a.istruttore.name : null;
       sfondi.push({
         chiave: `disdetta-${a.id}`,
         tipo: 'disdetta',
-        etichetta: `${a.client_name} · disdetta`,
+        // Nome del cliente in evidenza: è il dato che serve di più.
+        etichetta: a.client_name,
+        orario: intervalloOrario(a.appointment_time, fine),
+        dettaglio: [istruttore, veicolo].filter(Boolean).join(' · ') || null,
         primo: inizio >= inizioSlot && inizio < fineSlot,
         ultimo: fine > inizioSlot && fine <= fineSlot
       });
@@ -245,30 +265,71 @@ function sfondiDellaFascia(params: {
 function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
   const stileEsame =
     'bg-violet-500/15 dark:bg-violet-400/15 border-violet-400/45 dark:border-violet-500/45';
+  /*
+   * GRIGIO MEDIO per le guide disdette: è l'unico colore che nessuno usa.
+   * Gli istruttori a database hanno blu, ambra, viola, nero, arancione e rosso;
+   * le sedute d'esame sono viola. Così la disdetta si riconosce subito e non si
+   * confonde con nessuna guida attiva. Il bordo tratteggiato dice "annullata".
+   */
   const stileDisdetta =
-    'bg-zinc-400/20 dark:bg-zinc-400/10 border-zinc-400/50 dark:border-zinc-500/50';
+    'bg-zinc-400/50 dark:bg-zinc-500/30 border-zinc-500/70 dark:border-zinc-400/50 border-dashed';
 
   return (
     <div
       aria-hidden="true"
       className={cn(
-        'pointer-events-none absolute inset-0 z-0 flex items-start overflow-hidden border-x px-1.5 py-0.5',
+        'pointer-events-none absolute inset-0 z-0 flex flex-col justify-start overflow-hidden border-x px-1.5 py-0.5 leading-tight',
         sfondo.tipo === 'esame' ? stileEsame : stileDisdetta,
         sfondo.primo && 'rounded-t-lg border-t',
         sfondo.ultimo && 'rounded-b-lg border-b'
       )}
     >
+      {/*
+        Sui riquadri di sfondo restano TUTTI i dettagli, su tre righe:
+        1) cliente (o nome della seduta) in evidenza;
+        2) orario, con la parola "Disdetta" per le guide annullate;
+        3) istruttore e veicolo (per gli esami: l'esaminatore).
+        Una guida disdetta non sparisce: cambia solo ruolo, non occupa più lo
+        spazio (si può prenotare sopra) ma resta leggibile da tutti i dettagli.
+      */}
       {sfondo.primo && (
-        <span
-          className={cn(
-            'text-[9px] font-black uppercase tracking-wider truncate',
-            sfondo.tipo === 'esame'
-              ? 'text-violet-700/75 dark:text-violet-300/75'
-              : 'text-zinc-600/70 dark:text-zinc-300/60'
+        <>
+          <span
+            className={cn(
+              'text-[9px] font-black uppercase tracking-wider truncate',
+              sfondo.tipo === 'esame'
+                ? 'text-violet-700/75 dark:text-violet-300/75'
+                : 'text-zinc-800 dark:text-zinc-100'
+            )}
+          >
+            {sfondo.etichetta}
+          </span>
+          {(sfondo.orario || sfondo.tipo === 'disdetta') && (
+            <span
+              className={cn(
+                'text-[8px] font-bold truncate',
+                sfondo.tipo === 'esame'
+                  ? 'text-violet-600/60 dark:text-violet-300/50'
+                  : 'text-zinc-700/90 dark:text-zinc-200/85'
+              )}
+            >
+              {sfondo.orario || ''}
+              {sfondo.tipo === 'disdetta' ? `${sfondo.orario ? ' · ' : ''}Disdetta` : ''}
+            </span>
           )}
-        >
-          {sfondo.etichetta}
-        </span>
+          {sfondo.dettaglio && (
+            <span
+              className={cn(
+                'text-[8px] font-bold truncate',
+                sfondo.tipo === 'esame'
+                  ? 'text-violet-600/60 dark:text-violet-300/50'
+                  : 'text-zinc-600/85 dark:text-zinc-300/70'
+              )}
+            >
+              {sfondo.dettaglio}
+            </span>
+          )}
+        </>
       )}
     </div>
   );
@@ -2382,14 +2443,19 @@ export default function CalendarPage() {
                          * SFONDI della fascia nella vista a colonne:
                          *  - sedute d'esame: solo nella prima colonna del giorno (non
                          *    appartengono a un singolo istruttore);
-                         *  - guide disdette: nella colonna del loro istruttore.
+                         *  - guide disdette: SOLO nella colonna dell'istruttore a cui
+                         *    erano assegnate — gli altri istruttori non le vedono.
+                         *    Se la guida non aveva un istruttore, resta nella prima
+                         *    colonna del giorno per non perderla.
                          */
                         const sfondi = sfondiDellaFascia({
                           dataStr: dateStr,
                           inizioSlot: minutiDaOra(slotStartTime),
                           fineSlot: minutiDaOra(slotEndTime),
                           sedute: istIdx === 0 ? seduteEsame : [],
-                          appuntamenti: dayAppointments.filter((a) => a.trainer_id === ist.id)
+                          appuntamenti: dayAppointments.filter(
+                            (a) => a.trainer_id === ist.id || (!a.trainer_id && istIdx === 0)
+                          )
                         });
 
                         return (
