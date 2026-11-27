@@ -331,10 +331,25 @@ function SfondoFasciaTile({
   /* Impegno "Esame" creato a mano: sfondo apribile con un click */
   const apribile = Boolean(sfondo.appuntamento);
 
+  /*
+   * Testo dentro lo sfondo:
+   *  - SEDUTA D'ESAME (e impegni "Esame"): NESSUN testo. Resta solo lo slot
+   *    giallo che ricorda l'occupazione; nome, orario ed esaminatore si leggono
+   *    nel badge in alto. Scrivere l'etichetta sopra le card creava confusione.
+   *  - GUIDE DISDETTE: testo completo (cliente, orario, istruttore, veicolo).
+   */
+  const mostraTesto = sfondo.tipo === 'disdetta';
+
   return (
     <div
       {...(apribile
-        ? { role: 'button' as const, tabIndex: 0 }
+        ? {
+            role: 'button' as const,
+            tabIndex: 0,
+            // Nessun testo visibile: resta comunque apribile con un click
+            'aria-label': `Impegno ${sfondo.etichetta}${sfondo.orario ? ` ${sfondo.orario}` : ''}`,
+            title: `${sfondo.etichetta}${sfondo.orario ? ` · ${sfondo.orario}` : ''}`
+          }
         : { 'aria-hidden': true as const })}
       onClick={
         apribile
@@ -362,7 +377,7 @@ function SfondoFasciaTile({
         Una guida disdetta non sparisce: cambia solo ruolo, non occupa più lo
         spazio (si può prenotare sopra) ma resta leggibile da tutti i dettagli.
       */}
-      {sfondo.primo && (
+      {sfondo.primo && mostraTesto && (
         <>
           <span
             className={cn(
