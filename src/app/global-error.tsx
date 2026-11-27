@@ -1,12 +1,12 @@
 'use client';
 
 import { useEffect } from 'react';
-import { eErroreDiVersione, ricaricaUnaVolta } from '@/lib/erroriVersione';
+import { contaErrori, eErroreDiVersione, ricaricaUnaVolta, ripristinaApp, ripristinaSePossibile } from '@/lib/erroriVersione';
 
 /**
  * Ultima rete di sicurezza: scatta se l'errore avviene nel layout radice, dove
- * `error.tsx` non arriva. Anche qui, se la causa è una versione vecchia rimasta
- * aperta dopo una pubblicazione, la pagina si ricarica da sola.
+ * `error.tsx` non arriva. Come l'altra: al primo errore di versione ricarica,
+ * se l'errore si ripete fa il ripristino totale (cache + service worker).
  */
 export default function GlobalError({
   error,
@@ -16,20 +16,27 @@ export default function GlobalError({
 }) {
   useEffect(() => {
     console.error('Errore applicazione (radice):', error);
+    const quanti = contaErrori();
+    if (quanti >= 2) {
+      void ripristinaSePossibile();
+      return;
+    }
     if (eErroreDiVersione(error)) ricaricaUnaVolta();
   }, [error]);
 
+  const messaggio = `${error?.name || 'Error'}: ${error?.message || ''}${error?.digest ? ` (${error.digest})` : ''}`;
+
   return (
     <html lang="it" className="h-full">
-      <body className="h-full">
+      <body className="h-full" style={{ margin: 0 }}>
         <div
           style={{
-            height: '100%',
+            minHeight: '100%',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 16,
+            gap: 12,
             padding: 24,
             textAlign: 'center',
             fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
@@ -39,14 +46,15 @@ export default function GlobalError({
         >
           <p style={{ fontSize: 28, margin: 0 }}>🛠️</p>
           <h1 style={{ fontSize: 16, fontWeight: 900, textTransform: 'uppercase', margin: 0 }}>
-            Qualcosa non ha funzionato
+            L&apos;app si è bloccata su una versione vecchia
           </h1>
-          <p style={{ fontSize: 13, color: '#71717a', maxWidth: 320, margin: 0 }}>
-            L&apos;app si è confusa per un aggiornamento in corso. Ricarica: non si perde niente.
+          <p style={{ fontSize: 13, color: '#71717a', maxWidth: 340, margin: 0 }}>
+            Il tasto qui sotto ripulisce la copia vecchia e la riapre pulita:
+            <b> non si perde nessun dato</b>.
           </p>
           <button
             type="button"
-            onClick={() => window.location.reload()}
+            onClick={() => void ripristinaApp()}
             style={{
               height: 44,
               padding: '0 20px',
@@ -60,8 +68,11 @@ export default function GlobalError({
               letterSpacing: 0.5,
             }}
           >
-            Ricarica
+            Ripristina e riapri
           </button>
+          <p style={{ fontSize: 10, color: '#a1a1aa', maxWidth: 400, wordBreak: 'break-word', margin: 0 }}>
+            {messaggio}
+          </p>
         </div>
       </body>
     </html>

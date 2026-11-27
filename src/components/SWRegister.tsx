@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { eErroreDiVersione, ricaricaUnaVolta } from '@/lib/erroriVersione';
 
 /** File del service worker (cambiare nome forza il reinstallo) */
-const SW_URL = '/sw-v12.js';
+const SW_URL = '/sw-v13.js';
 /** Controllo periodico mentre l'app resta aperta */
 const INTERVALLO_MS = 30 * 60 * 1000;
 /** Controllo della versione pubblicata (più frequente: è leggerissimo) */
