@@ -40,6 +40,9 @@ export async function updateSession(request: NextRequest) {
     !request.nextUrl.pathname.startsWith('/login') &&
     !request.nextUrl.pathname.startsWith('/auth') &&
     !request.nextUrl.pathname.startsWith('/api/cron') &&
+    // Versione pubblicata: la legge la pagina aperta (anche senza sessione, es. login)
+    // per ricaricarsi da sola quando pubblichiamo. Non contiene dati: solo un'etichetta.
+    !request.nextUrl.pathname.startsWith('/api/build-id') &&
     // Webhook di Resend: lo chiama il servizio di invio email, non un utente.
     // La protezione è la firma (RESEND_WEBHOOK_SECRET) verificata nell'endpoint.
     !request.nextUrl.pathname.startsWith('/api/webhook') &&
