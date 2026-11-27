@@ -205,6 +205,22 @@ function intervalloOrario(oraInizio: string, minutiFine: number): string {
   return `${oraInizio.slice(0, 5)}–${hh}:${mm}`;
 }
 
+/**
+ * VECCHIO IMPEGNO "ESAME DI GUIDA".
+ * È un appuntamento creato dalle versioni precedenti (uno per istruttore) e non
+ * una seduta in `sessioni_esame`. Non deve più essere disegnato come card:
+ * occupava lo spazio e si sovrapponeva alle guide. Diventa uno sfondo, come le
+ * sedute: sta SOTTO, e le guide restano sopra a larghezza piena.
+ */
+function eImpegnoEsame(a: Appointment): boolean {
+  return (
+    Boolean(a.is_impegno) &&
+    !a.sessione_esame_id &&
+    Boolean(a.tipo_impegno) &&
+    String(a.tipo_impegno).toUpperCase().includes('ESAME')
+  );
+}
+
 /** Calcola gli sfondi che coprono la fascia [inizioSlot, fineSlot) del giorno. */
 function sfondiDellaFascia(params: {
   dataStr: string;
@@ -228,6 +244,27 @@ function sfondiDellaFascia(params: {
         etichetta: s.nome || 'Esame',
         orario: intervalloOrario(s.ora_inizio || '08:30', fine),
         dettaglio: s.esaminatore ? `Esaminatore: ${s.esaminatore}` : null,
+        primo: inizio >= inizioSlot && inizio < fineSlot,
+        ultimo: fine > inizioSlot && fine <= fineSlot
+      });
+    }
+  }
+
+  // VECCHI IMPEGNI "ESAME DI GUIDA": sfondo anche loro, mai card.
+  for (const a of appuntamenti) {
+    if (!eImpegnoEsame(a)) continue;
+    if (a.appointment_date !== dataStr) continue;
+    const inizio = minutiDaOra(a.appointment_time);
+    const fine = inizio + (Number(a.duration) || 180);
+    if (inizio < fineSlot && fine > inizioSlot) {
+      const istruttore =
+        a.istruttore?.name && a.istruttore.name !== 'Non ass.' ? a.istruttore.name : null;
+      sfondi.push({
+        chiave: `impegno-esame-${a.id}`,
+        tipo: 'esame',
+        etichetta: 'Esame di guida',
+        orario: intervalloOrario(a.appointment_time, fine),
+        dettaglio: istruttore,
         primo: inizio >= inizioSlot && inizio < fineSlot,
         ultimo: fine > inizioSlot && fine <= fineSlot
       });
@@ -2272,9 +2309,11 @@ export default function CalendarPage() {
 
                         const cellAppointments = processedDayAppointments
                           .filter(apt => {
-                            // Le guide DISDETTE non sono card: diventano sfondo (vedi
-                            // `sfondiDellaFascia`), così lo spazio torna libero.
+                            // Le guide DISDETTE e i vecchi "Esame di guida" non sono
+                            // card: diventano sfondo (vedi `sfondiDellaFascia`). Così
+                            // lo spazio torna libero e le guide restano SOPRA.
                             if (apt.stato === 'annullato') return false;
+                            if (eImpegnoEsame(apt)) return false;
                             if (!apt.isVisible) return false;
                             const aptTime = apt.appointment_time.slice(0, 5);
                             return (
@@ -2415,9 +2454,11 @@ export default function CalendarPage() {
 
                         const cellAppointments = processedDayAppointments
                           .filter(apt => {
-                            // Le guide DISDETTE non sono card: diventano sfondo (vedi
-                            // `sfondiDellaFascia`), così lo spazio torna libero.
+                            // Le guide DISDETTE e i vecchi "Esame di guida" non sono
+                            // card: diventano sfondo (vedi `sfondiDellaFascia`). Così
+                            // lo spazio torna libero e le guide restano SOPRA.
                             if (apt.stato === 'annullato') return false;
+                            if (eImpegnoEsame(apt)) return false;
                             if (!apt.isVisible) return false;
                             const aptTime = apt.appointment_time.slice(0, 5);
                             return (
