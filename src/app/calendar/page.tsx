@@ -39,7 +39,7 @@ import {
   DragOverlay
 } from '@dnd-kit/core';
 import { snapCenterToCursor } from '@dnd-kit/modifiers';
-import { startOfWeek, addDays, format, isSameDay, parseISO, addMinutes, isToday } from 'date-fns';
+import { startOfWeek, addDays, format, isSameDay, parseISO, addMinutes, isToday, isValid } from 'date-fns';
 import { it } from 'date-fns/locale';
 import { createClient } from '@/utils/supabase/client';
 import { Appointment } from '@/types';
@@ -426,10 +426,14 @@ export default function CalendarPage() {
     if (savedGranularity !== null) setGranularity(parseInt(savedGranularity) as any);
     if (savedViewMode !== null) setViewMode(savedViewMode as any);
     if (savedDate !== null) {
-      try {
-        setCurrentDate(new Date(savedDate));
-      } catch (e) {
-        console.error("Errore nel ripristino della data:", e);
+      const dataSalvata = new Date(savedDate);
+      if (isValid(dataSalvata)) {
+        setCurrentDate(dataSalvata);
+      } else {
+        // Valore rotto (date malformate salvate dalle versioni precedenti): si butta
+        // via, altrimenti il calendario resta bloccato sulla schermata bianca.
+        localStorage.removeItem('calendar_currentDate');
+        setCurrentDate(new Date());
       }
     }
 
@@ -462,7 +466,16 @@ export default function CalendarPage() {
     localStorage.setItem('calendar_selectedInstructorIds', JSON.stringify(selectedInstructorIds));
     localStorage.setItem('calendar_viewDays', viewDays.toString());
     localStorage.setItem('calendar_nascondiDomenica', nascondiDomenica.toString());
-    localStorage.setItem('calendar_currentDate', currentDate.toISOString());
+    /*
+     * La data si salva SOLO se valida: `toISOString()` su una data non valida
+     * lancia un errore e bloccava tutta la pagina. Se è rotta si cancella la
+     * chiave, così il prossimo avvio riparte da oggi.
+     */
+    if (isValid(currentDate)) {
+      localStorage.setItem('calendar_currentDate', currentDate.toISOString());
+    } else {
+      localStorage.removeItem('calendar_currentDate');
+    }
     localStorage.setItem('calendar_granularity', granularity.toString());
     localStorage.setItem('calendar_viewMode', viewMode);
   }, [selectedInstructorIds, viewDays, nascondiDomenica, currentDate, granularity, viewMode, mounted]);
@@ -531,7 +544,19 @@ export default function CalendarPage() {
     })
   );
 
-  const weekStart = useMemo(() => startOfWeek(currentDate, { weekStartsOn: 1 }), [currentDate.getTime()]);
+  /**
+   * DATA CORRENTE SICURA.
+   * Se per qualunque motivo `currentDate` non è una data valida (valore rotto letto
+   * da localStorage, ricerca con data malformata, ecc.) si usa oggi. Prima una data
+   * non valida faceva fallire `format()` in fase di disegno e il calendario restava
+   * bloccato su una schermata bianca ("Application error").
+   */
+  const oggiRipiego = useMemo(() => new Date(), []);
+  const dataValida = isValid(currentDate) ? currentDate : oggiRipiego;
+  /** Millisecondi della data sicura: dipendenza stabile per i `useMemo` qui sotto. */
+  const momentoValido = dataValida.getTime();
+
+  const weekStart = useMemo(() => startOfWeek(new Date(momentoValido), { weekStartsOn: 1 }), [momentoValido]);
   // Per evitare scatti in fase di caricamento dal server
   const effectiveViewDays = mounted ? viewDays : 7; 
   /**
@@ -551,7 +576,7 @@ export default function CalendarPage() {
     
     // Per 1, 3, 5 giorni, partiamo dalla data corrente e saltiamo la domenica se nascosta
     const days: Date[] = [];
-    let d = new Date(currentDate);
+    let d = new Date(dataValida);
     
     // Se il giorno di partenza è la domenica nascosta, si comincia dal lunedì
     if (nascondiDomenica && d.getDay() === 0) {
@@ -566,7 +591,7 @@ export default function CalendarPage() {
       d = addDays(d, 1);
     }
     return days;
-  }, [displayStart, viewDays, nascondiDomenica, currentDate.getTime()]);
+  }, [displayStart, viewDays, nascondiDomenica, dataValida.getTime()]);
 
   // Generate intervals from 08:00 to 22:00 based on granularity
   const timeSlots = Array.from({ length: Math.floor((14 * 60) / granularity) + 1 }, (_, i) => {
@@ -925,8 +950,10 @@ export default function CalendarPage() {
               veicolo: veicolo ? `${veicolo.nome || ''} (${veicolo.targa || ''})` : null,
               patente: patenteId ? (patentiMap.get(patenteId) || 'B') : null,
               svolta: istante.getTime() < adesso,
-              // data per saltare alla settimana giusta
-              dataSolo: riga.data
+              // SOLO la data (yyyy-MM-dd): `data` è un timestamp completo e,
+              // concatenato a "T12:00:00", produceva una data non valida che
+              // bloccava il calendario in schermata bianca.
+              dataSolo: isValid(istante) ? format(istante, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd')
             };
           })
           .filter((riga) =>
@@ -956,7 +983,13 @@ export default function CalendarPage() {
    * (l'apertura avviene quando la settimana è caricata, vedi sotto).
    */
   const vaiAlRisultato = (risultato: RisultatoRicerca) => {
-    setCurrentDate(parseISO(`${risultato.dataSolo}T12:00:00`));
+    /*
+     * La data del risultato è "yyyy-MM-dd". Se per qualche motivo fosse
+     * malformata si usa oggi: prima una data non valida mandava il calendario
+     * in schermata bianca (RangeError: Invalid time value).
+     */
+    const destinazione = parseISO(`${risultato.dataSolo}T12:00:00`);
+    setCurrentDate(isValid(destinazione) ? destinazione : new Date());
     setApriDopoRicerca(risultato.id);
     setShowSearch(false);
     setSearchQuery('');
@@ -1251,7 +1284,7 @@ export default function CalendarPage() {
   };
 
   const navigateWeek = (direction: number) => {
-    const newDate = new Date(currentDate);
+    const newDate = new Date(dataValida);
     newDate.setDate(newDate.getDate() + (direction * passoGiorni));
     setCurrentDate(newDate);
   };
@@ -1364,7 +1397,7 @@ export default function CalendarPage() {
             </div>
               <p className="text-zinc-600 dark:text-zinc-300 mt-1 capitalize text-base sm:text-lg font-bold tracking-tight leading-none">
                 {viewMode === 'resource' 
-                  ? format(currentDate, 'EEEE d MMMM yyyy', { locale: it })
+                  ? format(dataValida, 'EEEE d MMMM yyyy', { locale: it })
                   : format(weekStart, 'MMMM yyyy', { locale: it })
                 }
               </p>
@@ -1426,7 +1459,7 @@ export default function CalendarPage() {
                     title="Vai a oggi"
                     className="px-1.5 sm:px-3 h-9 sm:h-8 text-[10px] sm:text-xs font-black text-zinc-900 dark:text-zinc-100 uppercase tracking-wider hover:text-blue-600 transition-all flex items-center whitespace-nowrap"
                   >
-                    {displayDays.some(d => isToday(d)) ? 'Oggi' : format(currentDate, 'd MMM', { locale: it })}
+                    {displayDays.some(d => isToday(d)) ? 'Oggi' : format(dataValida, 'd MMM', { locale: it })}
                   </button>
                   <button
                     onClick={() => navigateWeek(1)}
@@ -2005,14 +2038,28 @@ export default function CalendarPage() {
                       )}>
                         {format(day, 'd')}
                       </span>
-                      {hasEsame && (
+                      {/*
+                        Il badge è cliccabile SOLO se la seduta esiste davvero in
+                        `sessioni_esame`. Sui giorni in cui resta solo il vecchio
+                        impegno "Esame di guida" si mostra un segnale statico:
+                        prima qui si passava `undefined` e la pagina andava in
+                        errore ("Cannot read properties of undefined (reading 'nome')").
+                      */}
+                      {sedutaDelGiorno ? (
                         <BadgeEsame
-                          seduta={sedutaDelGiorno!}
-                          onApri={() => setSessioneAperta(sedutaDelGiorno!.id)}
+                          seduta={sedutaDelGiorno}
+                          onApri={() => setSessioneAperta(sedutaDelGiorno.id)}
                           onAnteprima={(seduta, rect) => setAnteprimaSeduta({ seduta, rect })}
                           onChiudiAnteprima={() => setAnteprimaSeduta(null)}
                         />
-                      )}
+                      ) : hasEsame ? (
+                        <span
+                          title="Vecchio impegno 'Esame di guida': la seduta non è più in archivio"
+                          className="mt-0.5 mx-auto w-fit px-1.5 py-0.5 bg-amber-200 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 rounded text-[8px] font-black uppercase tracking-wider leading-none flex items-center gap-0.5"
+                        >
+                          🎓 Esame
+                        </span>
+                      ) : null}
                     </div>
                   );
                 }) : displayDays.flatMap((day: Date) => displayIstruttori.map((ist: any, istIdx: number) => {
@@ -2528,7 +2575,7 @@ export default function CalendarPage() {
           setIsDatePickerOpen(false);
           datePickerCloseTime = Date.now();
         }}
-        selectedDate={currentDate}
+        selectedDate={dataValida}
         onSelect={(date) => setCurrentDate(date)}
       />
 
