@@ -170,6 +170,12 @@ type SfondoFascia = {
   primo: boolean;
   /** Ultima fascia dell'evento: qui si chiudono gli angoli */
   ultimo: boolean;
+  /**
+   * Se c'è, lo sfondo è CLICCABILE e apre la scheda di questo appuntamento.
+   * Serve agli impegni "Esame" creati a mano: stanno sotto (non rubano spazio
+   * alle guide) ma restano apribili con un click.
+   */
+  appuntamento?: Appointment | null;
 };
 
 /**
@@ -206,11 +212,11 @@ function intervalloOrario(oraInizio: string, minutiFine: number): string {
 }
 
 /**
- * VECCHIO IMPEGNO "ESAME DI GUIDA".
- * È un appuntamento creato dalle versioni precedenti (uno per istruttore) e non
- * una seduta in `sessioni_esame`. Non deve più essere disegnato come card:
- * occupava lo spazio e si sovrapponeva alle guide. Diventa uno sfondo, come le
- * sedute: sta SOTTO, e le guide restano sopra a larghezza piena.
+ * IMPEGNO DI TIPO "ESAME" (creato a mano dalla voce "Altro impegno").
+ *
+ * Sta SOTTO come sfondo, così non si mangia la colonna e le guide restano
+ * cliccabili sopra; però lo sfondo è a sua volta cliccabile e apre la sua
+ * scheda ("Dettagli Impegno"), quindi resta modificabile e cancellabile.
  */
 function eImpegnoEsame(a: Appointment): boolean {
   return (
@@ -250,7 +256,7 @@ function sfondiDellaFascia(params: {
     }
   }
 
-  // VECCHI IMPEGNI "ESAME DI GUIDA": sfondo anche loro, mai card.
+  // IMPEGNI "ESAME": sfondo cliccabile (sotto le guide, ma apribile).
   for (const a of appuntamenti) {
     if (!eImpegnoEsame(a)) continue;
     if (a.appointment_date !== dataStr) continue;
@@ -262,11 +268,12 @@ function sfondiDellaFascia(params: {
       sfondi.push({
         chiave: `impegno-esame-${a.id}`,
         tipo: 'esame',
-        etichetta: 'Esame di guida',
+        etichetta: a.client_name || 'Esame',
         orario: intervalloOrario(a.appointment_time, fine),
         dettaglio: istruttore,
         primo: inizio >= inizioSlot && inizio < fineSlot,
-        ultimo: fine > inizioSlot && fine <= fineSlot
+        ultimo: fine > inizioSlot && fine <= fineSlot,
+        appuntamento: a
       });
     }
   }
@@ -299,13 +306,19 @@ function sfondiDellaFascia(params: {
 }
 
 /** Rendering di uno sfondo (una "piastrella" per fascia: insieme formano la banda). */
-function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
+function SfondoFasciaTile({
+  sfondo,
+  onApriAppuntamento
+}: {
+  sfondo: SfondoFascia;
+  onApriAppuntamento?: (a: Appointment) => void;
+}) {
   /*
-   * SEDUTA D'ESAME: sfondo ROSA, visibile a tutti e in tutte le colonne.
-   * (Il grigio medio resta alle guide disdette, il viola non si usa più.)
+   * SEDUTA D'ESAME: sfondo GIALLO (come il badge in alto), visibile a tutti
+   * e in tutte le colonne. Il grigio medio resta alle guide disdette.
    */
   const stileEsame =
-    'bg-pink-400/25 dark:bg-pink-500/25 border-pink-400/60 dark:border-pink-500/50';
+    'bg-amber-300/40 dark:bg-amber-400/25 border-amber-400/80 dark:border-amber-500/60';
   /*
    * GRIGIO MEDIO per le guide disdette: è l'unico colore che nessuno usa.
    * Gli istruttori a database hanno blu, ambra, viola, nero, arancione e rosso;
@@ -315,12 +328,28 @@ function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
   const stileDisdetta =
     'bg-zinc-400/50 dark:bg-zinc-500/30 border-zinc-500/70 dark:border-zinc-400/50 border-dashed';
 
+  /* Impegno "Esame" creato a mano: sfondo apribile con un click */
+  const apribile = Boolean(sfondo.appuntamento);
+
   return (
     <div
-      aria-hidden="true"
+      {...(apribile
+        ? { role: 'button' as const, tabIndex: 0 }
+        : { 'aria-hidden': true as const })}
+      onClick={
+        apribile
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (sfondo.appuntamento) onApriAppuntamento?.(sfondo.appuntamento);
+            }
+          : undefined
+      }
       className={cn(
-        'pointer-events-none absolute inset-0 z-0 flex flex-col justify-start overflow-hidden border-x px-1.5 py-0.5 leading-tight',
+        'absolute inset-0 z-0 flex flex-col justify-start overflow-hidden border-x px-1.5 py-0.5 leading-tight',
+        apribile ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none',
         sfondo.tipo === 'esame' ? stileEsame : stileDisdetta,
+        apribile && 'ring-1 ring-amber-500/40 dark:ring-amber-400/30',
         sfondo.primo && 'rounded-t-lg border-t',
         sfondo.ultimo && 'rounded-b-lg border-b'
       )}
@@ -339,7 +368,7 @@ function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
             className={cn(
               'text-[9px] font-black uppercase tracking-wider truncate',
               sfondo.tipo === 'esame'
-                ? 'text-pink-800 dark:text-pink-200'
+                ? 'text-amber-900 dark:text-amber-100'
                 : 'text-zinc-800 dark:text-zinc-100'
             )}
           >
@@ -350,7 +379,7 @@ function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
               className={cn(
                 'text-[8px] font-bold truncate',
                 sfondo.tipo === 'esame'
-                  ? 'text-pink-700/85 dark:text-pink-200/80'
+                  ? 'text-amber-800/90 dark:text-amber-200/85'
                   : 'text-zinc-700/90 dark:text-zinc-200/85'
               )}
             >
@@ -363,7 +392,7 @@ function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
               className={cn(
                 'text-[8px] font-bold truncate',
                 sfondo.tipo === 'esame'
-                  ? 'text-pink-700/70 dark:text-pink-200/60'
+                  ? 'text-amber-800/80 dark:text-amber-200/70'
                   : 'text-zinc-600/85 dark:text-zinc-300/70'
               )}
             >
@@ -2313,9 +2342,10 @@ export default function CalendarPage() {
 
                         const cellAppointments = processedDayAppointments
                           .filter(apt => {
-                            // Le guide DISDETTE e i vecchi "Esame di guida" non sono
-                            // card: diventano sfondo (vedi `sfondiDellaFascia`). Così
-                            // lo spazio torna libero e le guide restano SOPRA.
+                            // Le guide DISDETTE non sono card: diventano sfondo (vedi
+                            // `sfondiDellaFascia`), così lo spazio torna libero.
+                            // Gli impegni (anche quelli chiamati "ESAME") restano
+                            // card normali e cliccabili.
                             if (apt.stato === 'annullato') return false;
                             if (eImpegnoEsame(apt)) return false;
                             if (!apt.isVisible) return false;
@@ -2372,7 +2402,7 @@ export default function CalendarPage() {
                               }}
                             >
                               {sfondi.map((s) => (
-                                <SfondoFasciaTile key={s.chiave} sfondo={s} />
+                                <SfondoFasciaTile key={s.chiave} sfondo={s} onApriAppuntamento={setSelectedAppointment} />
                               ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
@@ -2467,9 +2497,10 @@ export default function CalendarPage() {
 
                         const cellAppointments = processedDayAppointments
                           .filter(apt => {
-                            // Le guide DISDETTE e i vecchi "Esame di guida" non sono
-                            // card: diventano sfondo (vedi `sfondiDellaFascia`). Così
-                            // lo spazio torna libero e le guide restano SOPRA.
+                            // Le guide DISDETTE non sono card: diventano sfondo (vedi
+                            // `sfondiDellaFascia`), così lo spazio torna libero.
+                            // Gli impegni (anche quelli chiamati "ESAME") restano
+                            // card normali e cliccabili.
                             if (apt.stato === 'annullato') return false;
                             if (eImpegnoEsame(apt)) return false;
                             if (!apt.isVisible) return false;
@@ -2524,7 +2555,7 @@ export default function CalendarPage() {
                               }}
                             >
                               {sfondi.map((s) => (
-                                <SfondoFasciaTile key={s.chiave} sfondo={s} />
+                                <SfondoFasciaTile key={s.chiave} sfondo={s} onApriAppuntamento={setSelectedAppointment} />
                               ))}
                               {sortedTimes.map((time) => {
                                 const group = appointmentsByTime[time];
