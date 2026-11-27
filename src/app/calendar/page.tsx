@@ -300,8 +300,12 @@ function sfondiDellaFascia(params: {
 
 /** Rendering di uno sfondo (una "piastrella" per fascia: insieme formano la banda). */
 function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
+  /*
+   * SEDUTA D'ESAME: sfondo ROSA, visibile a tutti e in tutte le colonne.
+   * (Il grigio medio resta alle guide disdette, il viola non si usa più.)
+   */
   const stileEsame =
-    'bg-violet-500/15 dark:bg-violet-400/15 border-violet-400/45 dark:border-violet-500/45';
+    'bg-pink-400/25 dark:bg-pink-500/25 border-pink-400/60 dark:border-pink-500/50';
   /*
    * GRIGIO MEDIO per le guide disdette: è l'unico colore che nessuno usa.
    * Gli istruttori a database hanno blu, ambra, viola, nero, arancione e rosso;
@@ -335,7 +339,7 @@ function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
             className={cn(
               'text-[9px] font-black uppercase tracking-wider truncate',
               sfondo.tipo === 'esame'
-                ? 'text-violet-700/75 dark:text-violet-300/75'
+                ? 'text-pink-800 dark:text-pink-200'
                 : 'text-zinc-800 dark:text-zinc-100'
             )}
           >
@@ -346,7 +350,7 @@ function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
               className={cn(
                 'text-[8px] font-bold truncate',
                 sfondo.tipo === 'esame'
-                  ? 'text-violet-600/60 dark:text-violet-300/50'
+                  ? 'text-pink-700/85 dark:text-pink-200/80'
                   : 'text-zinc-700/90 dark:text-zinc-200/85'
               )}
             >
@@ -359,7 +363,7 @@ function SfondoFasciaTile({ sfondo }: { sfondo: SfondoFascia }) {
               className={cn(
                 'text-[8px] font-bold truncate',
                 sfondo.tipo === 'esame'
-                  ? 'text-violet-600/60 dark:text-violet-300/50'
+                  ? 'text-pink-700/70 dark:text-pink-200/60'
                   : 'text-zinc-600/85 dark:text-zinc-300/70'
               )}
             >
@@ -2339,13 +2343,22 @@ export default function CalendarPage() {
                          * SFONDI della fascia: sedute d'esame e guide DISDETTE.
                          * Non sono cliccabili e stanno sotto: una guida nuova si può
                          * mettere sopra (lo spazio di una disdetta torna prenotabile).
+                         *
+                         * Anche gli sfondi rispettano il filtro istruttore, come le card:
+                         * la guida disdetta di Garzella la vede solo chi sta guardando
+                         * Garzella (Garzella stesso, oppure chi ha selezionato la sua
+                         * colonna). Gli altri istruttori non la vedono affatto.
                          */
                         const sfondi = sfondiDellaFascia({
                           dataStr: dateStr,
                           inizioSlot: minutiDaOra(slotStartTime),
                           fineSlot: minutiDaOra(slotEndTime),
                           sedute: seduteEsame,
-                          appuntamenti: dayAppointments
+                          appuntamenti: dayAppointments.filter(
+                            (a) =>
+                              selectedInstructorIds.length === 0 ||
+                              selectedInstructorIds.includes(a.trainer_id)
+                          )
                         });
 
                         return (
@@ -2482,8 +2495,9 @@ export default function CalendarPage() {
 
                         /**
                          * SFONDI della fascia nella vista a colonne:
-                         *  - sedute d'esame: solo nella prima colonna del giorno (non
-                         *    appartengono a un singolo istruttore);
+                         *  - seduta d'esame: in TUTTE le colonne del giorno, così la
+                         *    vedono tutti (non solo l'istruttore della prima colonna).
+                         *    È uno sfondo rosa, sotto le guide.
                          *  - guide disdette: SOLO nella colonna dell'istruttore a cui
                          *    erano assegnate — gli altri istruttori non le vedono.
                          *    Se la guida non aveva un istruttore, resta nella prima
@@ -2493,7 +2507,7 @@ export default function CalendarPage() {
                           dataStr: dateStr,
                           inizioSlot: minutiDaOra(slotStartTime),
                           fineSlot: minutiDaOra(slotEndTime),
-                          sedute: istIdx === 0 ? seduteEsame : [],
+                          sedute: seduteEsame,
                           appuntamenti: dayAppointments.filter(
                             (a) => a.trainer_id === ist.id || (!a.trainer_id && istIdx === 0)
                           )
