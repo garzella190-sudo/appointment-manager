@@ -514,12 +514,15 @@ export const AppointmentForm = ({ onSuccess, onCancel, initialDate, initialTime,
       const pat = patenti.find(p => p.id === cliente.patente_richiesta_id);
       if (pat) {
         currentPatenteTipo = pat.tipo;
-        const isMotoPatente = ['AM', 'A1', 'A2', 'A'].includes(pat.tipo);
-        const defaultDuration = isMotoPatente ? 60 : (initialTime ? 30 : (pat.durata_default || 60));
-        updates.durata = defaultDuration;
-        if (defaultDuration === 30) setDurationMode('30');
-        else if (defaultDuration === 60) setDurationMode('60');
-        else setDurationMode('custom');
+        // In modifica la durata già scelta resta com'è (vedi handlePatenteChange)
+        if (!appointmentId) {
+          const isMotoPatente = ['AM', 'A1', 'A2', 'A'].includes(pat.tipo);
+          const defaultDuration = isMotoPatente ? 60 : (initialTime ? 30 : (pat.durata_default || 60));
+          updates.durata = defaultDuration;
+          if (defaultDuration === 30) setDurationMode('30');
+          else if (defaultDuration === 60) setDurationMode('60');
+          else setDurationMode('custom');
+        }
       }
     }
 
@@ -696,7 +699,13 @@ export const AppointmentForm = ({ onSuccess, onCancel, initialDate, initialTime,
   const handlePatenteChange = (patId: string) => {
     const pat = patenti.find(p => p.id === patId);
     let duration = form.durata;
-    if (pat) {
+    /*
+     * Modifica di un appuntamento esistente: la durata NON si tocca.
+     * Prima, cambiando cliente o patente, la durata tornava al valore di default
+     * (30 minuti) e la guida allungata a 1 ora veniva risalvata da 30 minuti —
+     * così cliente e promemoria restavano con la durata sbagliata.
+     */
+    if (pat && !appointmentId) {
       const isMotoPatente = ['AM', 'A1', 'A2', 'A'].includes(pat.tipo);
       duration = isMotoPatente ? 60 : (initialTime ? 30 : (pat.durata_default || 60));
       if (duration === 30) setDurationMode('30');

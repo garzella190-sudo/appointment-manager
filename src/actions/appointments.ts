@@ -366,7 +366,7 @@ export async function updateAppointmentAction(id: string, payload: any) {
   // Istruttore attuale: serve per avvisare anche il "vecchio" calendario se la guida viene spostata
   const { data: primaDellaModifica } = await supabase
     .from('appuntamenti')
-    .select('istruttore_id, veicolo_id, data, inizio, clienti ( nome, cognome )')
+    .select('istruttore_id, veicolo_id, data, inizio, durata, clienti ( nome, cognome )')
     .eq('id', id)
     .maybeSingle();
   const istruttorePrecedente: string | null = primaDellaModifica?.istruttore_id ?? null;
@@ -577,7 +577,18 @@ export async function updateAppointmentAction(id: string, payload: any) {
   const veicoloCambiato = Boolean(
     primaDellaModifica?.veicolo_id && primaDellaModifica.veicolo_id !== payload.veicolo_id
   );
-  const modificaDaAvvisare = orarioCambiato || istruttoreCambiato || veicoloCambiato;
+  /**
+   * DURATA CAMBIATA (es. da 30 minuti a 1 ora).
+   * Va trattata come una modifica vera: le email scrivono "Durata: X min" e il
+   * promemoria programmato conserva il testo del momento in cui è stato creato.
+   * Senza questo controllo il cliente riceveva promemoria e conferma con la
+   * durata vecchia (30 minuti) anche dopo aver spostato/esteso la guida a 1 ora.
+   */
+  const durataCambiata = Boolean(
+    primaDellaModifica?.durata != null &&
+    Number(primaDellaModifica.durata) !== Number(payload.durata)
+  );
+  const modificaDaAvvisare = orarioCambiato || istruttoreCambiato || veicoloCambiato || durataCambiata;
 
   let notificationSent = false;
   let emailError = null;
