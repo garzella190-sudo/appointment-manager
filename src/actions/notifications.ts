@@ -2,7 +2,14 @@
 
 import { createAdminClient } from '@/utils/supabase/admin';
 import { Resend } from 'resend';
-import { dataItaliaISO, dataLungaItalia, dataOraLungaItalia } from '@/lib/oraItalia';
+import {
+  dataItaliaISO,
+  dataLungaItalia,
+  dataOraLungaItalia,
+  momentoPromemoriaGuida,
+  prossimoMattinoItalia,
+  oraItalia as oraItaliaStr,
+} from '@/lib/oraItalia';
 import { format, parseISO } from 'date-fns';
 import { it } from 'date-fns/locale';
 import {
@@ -585,11 +592,34 @@ export async function programmaPromemoriaEmail(appointmentId: string) {
   }
 
   const resend = new Resend(resendApiKey);
-  const quando = inizio - ANTICIPO_PROMEMORIA_MS;
+  /*
+   * QUANDO PARTE IL PROMEMORIA: il GIORNO PRIMA della guida alle 07:00 italiane.
+   * Prima era "inizio − 24 ore", cioè poteva arrivare alle 21, alle 23 o alle 3 di
+   * notte. Adesso il cliente lo legge la mattina, senza essere disturbato.
+   */
+  const quando = momentoPromemoriaGuida(riga.inizio || riga.data) ?? (inizio - ANTICIPO_PROMEMORIA_MS);
   // Con meno di un minuto di anticipo non ha senso programmare: si spedisce subito.
-  const mandareSubito = quando <= adesso + 60 * 1000;
+  let quandoFinale = quando;
+  let mandareSubito = quando <= adesso + 60 * 1000;
 
-  if (!mandareSubito && quando - adesso > MASSIMO_PROGRAMMAZIONE_MS) {
+  /**
+   * Se il momento giusto è già passato (guida prenotata tardi) si manda subito,
+   * MA non di notte: fra le 21:00 e le 06:00 il cliente non va disturbato, si
+   * programma per le 07:00 del mattino — sempre che la guida non sia prima.
+   */
+  if (mandareSubito) {
+    const oraIt = Number((oraItaliaStr(new Date(adesso)).split(':')[0] || '12'));
+    const eNotte = oraIt >= 21 || oraIt < 6;
+    if (eNotte) {
+      const mattino = prossimoMattinoItalia(adesso);
+      if (mattino < inizio) {
+        quandoFinale = mattino;
+        mandareSubito = false;
+      }
+    }
+  }
+
+  if (!mandareSubito && quandoFinale - adesso > MASSIMO_PROGRAMMAZIONE_MS) {
     console.warn(
       'Promemoria non programmato (oltre i 30 giorni consentiti da Resend):',
       new Date(inizio).toISOString()
@@ -655,7 +685,7 @@ export async function programmaPromemoriaEmail(appointmentId: string) {
     subject: preparata.subject,
     html: preparata.html,
     attachments: preparata.attachments,
-    scheduledAt: new Date(quando).toISOString()
+    scheduledAt: new Date(quandoFinale).toISOString()
   });
 
   if (resendError) {
@@ -668,7 +698,7 @@ export async function programmaPromemoriaEmail(appointmentId: string) {
       .from('appuntamenti')
       .update({
         promemoria_email_id: inviata.id,
-        promemoria_email_per: new Date(quando).toISOString()
+        promemoria_email_per: new Date(quandoFinale).toISOString()
       })
       .eq('id', appointmentId);
 
@@ -677,8 +707,8 @@ export async function programmaPromemoriaEmail(appointmentId: string) {
     }
   }
 
-  console.log('Promemoria programmato per', new Date(quando).toISOString(), '→', preparata.email);
-  return { success: true, programmatoPer: new Date(quando).toISOString() };
+  console.log('Promemoria programmato per', new Date(quandoFinale).toISOString(), '→', preparata.email);
+  return { success: true, programmatoPer: new Date(quandoFinale).toISOString() };
 }
 
 /**
@@ -1006,9 +1036,10 @@ export async function riprogrammaPromemoriaAppuntamento(appointmentId: string) {
   const cliente = Array.isArray(apt.clienti) ? apt.clienti[0] : apt.clienti;
   const eImpegno = cliente?.nome === 'UFFICIO';
 
+  // Guida: il giorno prima alle 07:00 italiane. Impegno: preavviso scelto.
   const atteso = eImpegno
     ? (apt.promemoria_minuti ? inizio - Number(apt.promemoria_minuti) * 60 * 1000 : null)
-    : inizio - ANTICIPO_PROMEMORIA_MS;
+    : momentoPromemoriaGuida(apt.inizio || apt.data);
 
   const inCoda = apt.promemoria_email_per ? new Date(apt.promemoria_email_per).getTime() : null;
 
@@ -1074,7 +1105,7 @@ export async function riallineaPromemoriaInCoda(appointmentId: string) {
 
   const atteso = eImpegno
     ? (apt.promemoria_minuti ? inizio - Number(apt.promemoria_minuti) * 60 * 1000 : null)
-    : inizio - ANTICIPO_PROMEMORIA_MS;
+    : momentoPromemoriaGuida(apt.inizio || apt.data);
 
   if (atteso === null) return { success: true, saltato: true, motivo: 'nessun promemoria previsto' };
 

@@ -123,6 +123,53 @@ function offsetRomaMinuti(istanteMs: number): number {
 }
 
 /**
+ * MOMENTO IN CUI PARTE IL PROMEMORIA DI UNA GUIDA.
+ *
+ * Regola scelta dall'autoscuola: il promemoria parte il GIORNO PRIMA della guida
+ * alle **07:00** (ora italiana), così il cliente lo legge quando si sveglia e non
+ * viene disturbato di notte.
+ *
+ * Restituisce i millisecondi UTC di quel momento, oppure `null` se la data non è
+ * valida. Esempi: guida mar 15/12 alle 09:00 → lun 14/12 alle 07:00;
+ * guida mar 15/12 alle 00:30 → lun 14/12 alle 07:00 (il giorno prima è sempre
+ * quello di calendario italiano).
+ */
+export function momentoPromemoriaGuida(inizio: string | Date | null | undefined): number | null {
+  const data = istante(inizio);
+  if (!data) return null;
+
+  // Giorno italiano della guida ("yyyy-MM-dd")
+  const giornoGuida = dataItaliaISO(data);
+  if (!giornoGuida) return null;
+
+  const [anno, mese, giorno] = giornoGuida.split('-').map(Number);
+  if ([anno, mese, giorno].some((n) => Number.isNaN(n))) return null;
+
+  // Giorno precedente (calendario, senza fuso: qui sono solo numeri di data)
+  const ieri = new Date(Date.UTC(anno, mese - 1, giorno));
+  ieri.setUTCDate(ieri.getUTCDate() - 1);
+  const giornoPrecedente = ieri.toISOString().slice(0, 10);
+
+  return istanteOraItaliana(giornoPrecedente, '07:00');
+}
+
+/**
+ * Prossime 07:00 italiane: oggi se non sono ancora passate, altrimenti domani.
+ * Serve a non spedire promemoria di notte quando il momento giusto è già passato.
+ */
+export function prossimoMattinoItalia(adesso: number = Date.now()): number {
+  const oggi = dataItaliaISO(new Date(adesso));
+  const [anno, mese, giorno] = oggi.split('-').map(Number);
+  const oggiAlle7 = istanteOraItaliana(oggi, '07:00') ?? adesso;
+
+  if (oggiAlle7 > adesso + 60 * 1000) return oggiAlle7;
+
+  const domani = new Date(Date.UTC(anno, mese - 1, giorno));
+  domani.setUTCDate(domani.getUTCDate() + 1);
+  return istanteOraItaliana(domani.toISOString().slice(0, 10), '07:00') ?? adesso;
+}
+
+/**
  * Istante UTC di un orario ITALIANO scritto come data + ora.
  *
  * Serve per le sedute d'esame, che salvano `data` ('2026-11-25') e `ora_inizio`

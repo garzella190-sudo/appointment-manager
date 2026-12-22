@@ -7,7 +7,7 @@ import {
   sendReminderImpegnoEmailAction
 } from '@/actions/notifications';
 import { notificaCambioCalendario } from '@/lib/pushHelper';
-import { dataOraBreveItalia } from '@/lib/oraItalia';
+import { dataOraBreveItalia, momentoPromemoriaGuida } from '@/lib/oraItalia';
 import { Resend } from 'resend';
 
 /**
@@ -499,7 +499,7 @@ async function riallineaPromemoriaInCodaTutti(
 
     const atteso = eImpegno
       ? (riga.promemoria_minuti ? inizio - Number(riga.promemoria_minuti) * 60 * 1000 : null)
-      : inizio - ANTICIPO_PROMEMORIA_MS;
+      : momentoPromemoriaGuida(riga.inizio || null);
 
     // Nessun promemoria previsto per questa riga
     if (atteso === null) continue;
@@ -715,7 +715,12 @@ async function diagnosticaPromemoria(
       inizio: riga.inizio,
       creatoIl: riga.created_at || null,
       haEmailCliente: Boolean(cliente?.email),
-      promemoriaDovevaPartireIl: Number.isNaN(inizio) ? null : new Date(inizio - ANTICIPO_PROMEMORIA_MS).toISOString(),
+      promemoriaDovevaPartireIl: Number.isNaN(inizio)
+        ? null
+        : (() => {
+            const quando = momentoPromemoriaGuida(riga.inizio || null);
+            return quando ? new Date(quando).toISOString() : null;
+          })(),
       entro24h: !Number.isNaN(inizio) && inizio <= fra24h.getTime()
     };
   });
